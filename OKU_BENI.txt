@@ -1,0 +1,19 @@
+KAHVE ZAMANI — 29.12.2026 — V9 GELİŞTİRİLMİŞ TEST SÜRÜMÜ
+Bu paket kaynak kodu, canlı sunucu derlemesini, veritabanı şemalarını ve otomatik testleri içerir.
+Canlı: https://kahve-zamani.rockyalbatross5.chatgpt.site
+Telefon: Android Chrome menüsünden uygulamayı yükle; iPhone Safari Paylaş > Ana Ekrana Ekle.
+Windows yerel deneme (Node.js 24+ gerekir):
+  ZIP dosyasını ayrı bir klasöre çıkar. PowerShell'de o klasöre geç.
+  npm run build
+  npm test
+  npm run dev
+  http://127.0.0.1:8080/ adresinde yerel yönetici olarak dene.
+  http://127.0.0.1:8080/?member=1 üyelik denemesi; ?member=0 yöneticiyi geri açar.
+Yerel test ayrı bir veritabanıdır; canlı üyeler, odalar ve kişisel bilgiler bu ZIP'e alınmaz.
+Yerel sunucuyu internete açma: yönetici kimliği yalnızca yerel geliştirme için simüle edilir.
+Canlı üye ve oda verileri barındırma hizmetinde kalır; bu paket veri yedeği değildir.
+USB: ZIP'i K:\KAHVE_ZAMANI\02_GELISTIRILMIS_SURUM klasörüne kopyala. Eski yedekleri silme.
+
+Yeni: Salon > Duyurular; Yönetim > Şikâyetleri incele ve Duyuruları yönet.
+Fotoğraf, video, belge ve her türlü dosya paylaşımı kapalıdır.
+Test sonucu: 17 otomatik sunucu ve oyun testi başarılı. Gerçek telefon ve çapraz ağ ses testi ayrıca gerekir.

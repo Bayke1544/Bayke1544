@@ -1,0 +1,1 @@
+CREATE TABLE IF NOT EXISTS access_grants (id TEXT PRIMARY KEY, label TEXT NOT NULL, code_hash TEXT NOT NULL UNIQUE, session_hash TEXT UNIQUE, issued INTEGER NOT NULL, expires INTEGER NOT NULL, used_at INTEGER, revoked_at INTEGER);

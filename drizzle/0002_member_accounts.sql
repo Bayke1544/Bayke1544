@@ -1,0 +1,10 @@
+ALTER TABLE access_grants ADD COLUMN member_phone TEXT;
+ALTER TABLE access_grants ADD COLUMN member_salt TEXT;
+ALTER TABLE access_grants ADD COLUMN member_password TEXT;
+ALTER TABLE access_grants ADD COLUMN member_state TEXT;
+ALTER TABLE access_grants ADD COLUMN member_confirm TEXT;
+ALTER TABLE access_grants ADD COLUMN member_attempts INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE access_grants ADD COLUMN member_window INTEGER NOT NULL DEFAULT 0;
+CREATE UNIQUE INDEX IF NOT EXISTS access_member_phone ON access_grants(member_phone);
+CREATE TABLE IF NOT EXISTS club_settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS club_delegate (id INTEGER PRIMARY KEY CHECK (id=1), salt TEXT NOT NULL, password_hash TEXT NOT NULL, session_hash TEXT, session_until INTEGER NOT NULL DEFAULT 0, attempts INTEGER NOT NULL DEFAULT 0, attempt_window INTEGER NOT NULL DEFAULT 0);
