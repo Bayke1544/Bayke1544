@@ -2372,3 +2372,21 @@ body.gaming .table-shell[data-game="hoskin"] .hoskin-board .ho-direct-hand.ho-ha
  body.gaming .table-shell[data-game="hoskin"] .hoskin-board:has(.ho-perimeter-layout) .ho-direct-hand.ho-has-focus .hoskin-suit-group .playing-card{max-height:100%}
  body.gaming .table-shell[data-game="hoskin"] .hoskin-board:has(.ho-perimeter-layout) .ho-direct-hand.ho-has-focus .hoskin-suit-group:not(.ho-focus-suit) .playing-card{width:clamp(32px,10dvh,58px);height:clamp(45px,14dvh,81px)}
 }
+
+/* Standalone Muhabbet Odası: only the room content, no legacy navigation. */
+body.chat-room-active > header,
+body.chat-room-active > nav.bottom,
+body.chat-room-active > footer.android-download {display:none!important}
+body.chat-room-active main#app {
+  width:100%;max-width:680px;margin:0 auto;
+  padding:calc(12px + env(safe-area-inset-top,0px)) max(13px,env(safe-area-inset-right,0px)) calc(16px + env(safe-area-inset-bottom,0px)) max(13px,env(safe-area-inset-left,0px));
+}
+body.chat-room-active .room-top {margin-bottom:12px;flex-wrap:wrap}
+body.chat-room-active .room-top .grow,
+body.chat-room-active .voicepanel .grow,
+body.chat-room-active #chatInput {min-width:0}
+body.chat-room-active .room-top h1 {font-size:clamp(23px,6vw,30px);overflow-wrap:anywhere}
+body.chat-room-active .voicepanel {flex-wrap:wrap}
+body.chat-room-active .chat-members {grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr))}
+body.chat-room-active .chat-member .grow {min-width:0;overflow-wrap:anywhere}
+body.chat-room-active #chatExit {min-height:48px}

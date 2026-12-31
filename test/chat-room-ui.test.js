@@ -1,0 +1,30 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import vm from 'node:vm';
+const src=readFileSync('worker/client.js','utf8'),css=readFileSync('worker/styles.css','utf8');
+test('only the chat room removes the shared header, bottom navigation and APK footer',()=>{
+ assert.match(src,/classList\.toggle\('chat-room-active',isChat\)/);
+ assert.match(src,/if\(isChat\)\{nav\?\.remove\(\)\}else\{/);
+ assert.equal((src.match(/classList\.remove\('gaming','chat-room-active'\)/g)||[]).length,2);
+ assert.match(css,/body\.chat-room-active > header,\s*body\.chat-room-active > nav\.bottom,\s*body\.chat-room-active > footer\.android-download \{display:none!important\}/);
+ assert.match(css,/body\.chat-room-active \.voicepanel \{flex-wrap:wrap\}/);
+ assert.match(css,/body\.chat-room-active \.chat-members \{grid-template-columns:repeat\(auto-fit,minmax\(min\(100%,200px\),1fr\)\)\}/);
+});
+test('chat contains voice join, leave, mute, members, messages and ends with the salon button',()=>{
+ const voices=src.slice(src.indexOf('function voicePanel(){'),src.indexOf('function peopleView'));
+ const chats=src.slice(src.indexOf('function chatMessage('),src.indexOf('function inviteDialog'));
+ const room={me:'a',members:[{id:'a',name:'Tester',online:true,voice:true},{id:'b',name:'Guest',online:true,voice:true}],chat:[]};
+ const context=vm.createContext({room,esc:String,elapsed:()=> '00:00:00',mutedPeers:new Set(),localStream:null,muted:false,voiceStatus:''});
+ vm.runInContext(voices+chats,context);
+ let markup=vm.runInContext("chatRoomView('')",context);
+ assert.match(markup,/id="voiceToggle">Sese katıl/);
+ assert.match(markup,/id="chatForm"/);
+ assert.match(markup,/id="chatExit">Salona dön<\/button>$/);
+ assert.match(markup,/data-mute-peer="b"/);
+ markup=vm.runInContext("localStream={};chatRoomView('')",context);
+ assert.match(markup,/id="voiceToggle">Sesten çık/);
+ assert.match(markup,/id="muteToggle">Sustur/);
+ assert.match(vm.runInContext("muted=true;chatRoomView('')",context),/id="muteToggle">Sesi aç/);
+ assert.match(src,/bind\('chatExit',returnToSalon\);bind\('voiceToggle',toggleVoice\)/);
+});
