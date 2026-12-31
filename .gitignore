@@ -1,0 +1,10 @@
+dist/
+.local-test/
+node_modules/
+.env
+.env.*
+*.jks
+*.keystore
+*.apk
+android/build/
+backups/

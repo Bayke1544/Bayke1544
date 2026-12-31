@@ -1,0 +1,24 @@
+BU SÜRÜMDE
+- Onaylı üyelik, kullanıcı şifresi, yönetici ve yardımcı yetkileri (mevcut yapı korunur).
+- Dört oyun masası, bağımsız muhabbet odası, seyirci, masa sahibinden bağımsız devam.
+- Batak, 101 Okey, Hoşkin; eksik koltukları otomatik robotla tamamla.
+- Dört koltuklu eşli/tekli seçenekleri (Batak ve Okey eşli puanları basit kulüp kuralıdır).
+- İsimle üye arama, çevrimiçi/çevrimdışı, rahatsız edilmeme, dürtme, davetler.
+- Davetli iki kişilik özel muhabbet; sunucu oda erişim denetimi.
+- Oyun süreleri, katılımcı onaylı sıra süresi, süre dolunca otomatik hamle.
+- Yaklaşık sesli bağlantı/konuşma süreleri; standart WebRTC medya şifrelemesi.
+- Türkçe temel küfür filtresi, oyun emojileri, çıkış, yerel müzik seçimi.
+- Şikâyet et: tanınmayan üye, rahatsızlık, hakaret veya diğer nedenler; yalnız yönetim görür, otomatik çıkarma yok.
+- Duyurular: platform sahibi oluşturur, sabitler veya kaldırır; sadece onaylı üyeler görür.
+- Fotoğraf, video ve tüm dosya paylaşımı kullanıcı isteğiyle kapatıldı.
+- Cihaz müziği, kullanıcı tarafından verilen HTTPS radyo / YouTube önerileri (resmi oynatıcı).
+- Android/iPhone PWA, yatay/dikey görünüm, yeni uygulama simgesi.
+SINIRLAR VE KALAN İŞLER
+- WebRTC bağlantısı bağımsız güvenlik denetiminden geçmedi. Uçtan uca kimlik doğrulaması, TURN ve çapraz ağ cihaz testleri gerekir. Mutlak dinlenemezlik garantisi verilemez. Uygulama ses kaydı üretmez; yalnızca süre sayaçları tutulur.
+- Önceden paylaşılan dosyaların indirilmesi kapalı. Süresi dolan içerikler olağan temizlik döngüsünde silinir.
+- Kullanıcı tarafından sağlanan YouTube bağlantısı resmi, görünür oynatıcıda açılır; reklamlar veya görüntü gizlenmez. HTTPS doğrudan radyo yayını oyun sırasında çalabilir. İkisi de odaya önerilebilir. Ortak tam senkronlu müzik, katalog/arama ve gerçek cihaz doğrulaması sonraki aşama.
+- Uygulama kapalıyken push bildirimleri; mevcut davetler uygulama açıkken güncellenir.
+- Yerel müzik diğer kişilere iletilmez; yayın önerilerini herkes kendi izniyle açar. Küfür filtresi tam kapsayıcı değildir.
+- İki/üç kişi robotla tamamlanarak oynar; bağımsız farklı kart kurallı 2/3 kişilik oyunlar ayrı geliştirme.
+- Telefon araması/WhatsApp ekran yönünü işletim sistemi yönetir; gerçek Android ve iOS deneyimi cihazlarda doğrulanmalı.
+- Mağaza dağıtımı ve olası ödeme/reklam/bağış özellikleri ayrı aşama; şu anda mağaza paketi değildir.
