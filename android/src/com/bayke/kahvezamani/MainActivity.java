@@ -12,7 +12,9 @@ public final class MainActivity extends Activity {
         super.onCreate(saved);
         Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(GAME_URL));
         // Use the browser's authenticated session, WebRTC and verified HTTPS.
-        intent.putExtra("android.support.customtabs.extra.SESSION", (android.os.IBinder)null);
+        Bundle customTabsExtras = new Bundle();
+        customTabsExtras.putBinder("android.support.customtabs.extra.SESSION", null);
+        intent.putExtras(customTabsExtras);
         intent.putExtra("android.support.customtabs.extra.TITLE_VISIBILITY", 1);
         try {
             startActivity(intent);
