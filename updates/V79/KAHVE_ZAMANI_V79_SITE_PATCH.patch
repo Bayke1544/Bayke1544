@@ -1,0 +1,1007 @@
+diff --git a/package.json b/package.json
+index 297bb7b..70a4e77 100644
+--- a/package.json
++++ b/package.json
+@@ -1,6 +1,6 @@
+ {
+   "name": "kahve-zamani",
+-  "version": "0.77.0",
++  "version": "0.79.0",
+   "private": true,
+   "type": "module",
+   "scripts": {
+diff --git a/test/api.test.js b/test/api.test.js
+index 8942e7c..daab73d 100644
+--- a/test/api.test.js
++++ b/test/api.test.js
+@@ -670,3 +670,43 @@ test('unique self-selected member numbers: owner reserved, profile recovery, exa
+  assert.equal((await api('social-list',{...bb,number:'0456'})).users.length,0);
+  await api('social-send',{...bb,to:found.users[0].id,kind:'poke'},400);
+ });
++
++test('direct table invitations work in all five games and support all three responses',async()=>{
++ const f=await grant('All Games Friend');
++ const target='guest:'+f.grant.id;
++ for(const type of ['classic','okey','batak','hoskin','tavla']){
++  sqlite.exec('DELETE FROM rooms; DELETE FROM club_invites');
++  const o=await api('create',{name:'Owner',type},200,true),aa={room:o.room.id,token:o.token};
++  const sent=await api('social-send',{...aa,to:target,kind:'table'},200,true);
++  const pending=(await api('social-list',{accessPass:f.pass})).invites.find(i=>i.id===sent.inviteId);
++  assert.equal(pending.game,type);
++  const v=await api('social-answer',{accessPass:f.pass,invite:pending.id,answer:'accepted'});
++  assert.equal(v.joined.room.id,o.room.id);assert.equal(v.joined.room.seat,1);
++  const started=await api('start',{...aa,autoBots:type!=='tavla'},200,true);
++  assert.ok(started.room.game);assert.equal(started.room.game.type,type);
++ }
++ for(const answer of ['declined','later']){
++  sqlite.exec('DELETE FROM rooms; DELETE FROM club_invites');
++  const table=await api('create',{type:'tavla',name:'Owner'},200,true);
++  const sent=await api('social-send',{room:table.room.id,token:table.token,to:target,kind:'table'},200,true);
++  const v=await api('social-answer',{accessPass:f.pass,invite:sent.inviteId,answer});
++  assert.equal(v.roomId,null);assert.equal(v.joined,undefined);
++  const sender=(await api('social-list',{},200,true)).invites.find(i=>i.id===sent.inviteId);
++  assert.equal(sender.status,answer);assert.equal((await api('state',{room:table.room.id,token:table.token},200,true)).room.seats[1],null);
++ }
++});
++
++test('voice listeners can receive room signals without enabling a microphone; only that listener can opt out',async()=>{
++ sqlite.exec('DELETE FROM rooms');
++ const o=await api('create',{name:'Owner',type:'tavla'},200,true),f=await grant('Listener'),j=await api('join',{room:o.room.id,accessPass:f.pass,name:'Listener'});
++ const owner={room:o.room.id,token:o.token},peer={room:o.room.id,token:j.token,accessPass:f.pass};
++ await api('voice-listen',{...peer,enabled:true});
++ await api('voice',{...owner,enabled:true},200,true);
++ let v=await api('state',peer);assert.equal(v.room.members.find(m=>m.id===j.room.me).voice,false);assert.equal(v.room.members.find(m=>m.id===j.room.me).listening,true);
++ await api('signal',{...owner,to:j.room.me,kind:'offer',data:{type:'offer',sdp:'test'}},200,true);
++ v=await api('state',peer);assert.equal(v.room.signals.length,1);
++ await api('voice-listen',{...peer,enabled:false});
++ await api('signal',{...owner,to:j.room.me,kind:'offer',data:{type:'offer',sdp:'test'}},400,true);
++ v=await api('state',peer);assert.equal(v.room.signals.length,0);assert.equal(v.room.members.find(m=>m.id===o.room.me).voice,true);
++});
++
+diff --git a/test/card-ui.test.js b/test/card-ui.test.js
+index c35fd8f..d7fe821 100644
+--- a/test/card-ui.test.js
++++ b/test/card-ui.test.js
+@@ -39,15 +39,15 @@ test('Batak completed hand immediately clears center and adds four cards per win
+  const pile=vm.runInContext('batakWonPile(g,2)',ctx);
+  assert.match(pile,/data-batak-pile-seat="2"/);
+  assert.equal((pile.match(/class="batak-pile-card"/g)||[]).length,4);
+- assert.doesNotMatch(pile,/batak-pile-count|4 kâğıt/);
++ assert.match(pile,/batak-pile-count">1 EL/);assert.doesNotMatch(pile,/4 kâğıt/);
+  assert.equal((vm.runInContext('batakWonPile(g,1)',ctx).match(/class="batak-pile-card"/g)||[]).length,12);
+  assert.equal(vm.runInContext('batakWonPile(g,3)',ctx),'');
+  g.trick=[{seat:2,card:27}];
+  assert.match(vm.runInContext('batakTrickMarkup(g,seats)',ctx),/data-trick-seat="2"/);
+  g.trick=[];
+  assert.match(vm.runInContext('compactSeatMarkup(r,g,2)',ctx),/trick-winner/);
+- assert.match(vm.runInContext('batakSeatBadge(r,g,0)',ctx),/2 el/);assert.match(vm.runInContext('batakSeatBadge(r,g,1)',ctx),/3 el/);
+- g.phase='done';assert.match(vm.runInContext('batakSeatBadge(r,g,0)',ctx),/BATTI/);assert.match(vm.runInContext('batakSeatBadge(r,g,1)',ctx),/3 el/);
++ assert.doesNotMatch(vm.runInContext('batakSeatBadge(r,g,0)',ctx),/2 el/);assert.match(vm.runInContext('batakWonPile(g,1)',ctx),/3 EL/);
++ g.phase='done';assert.match(vm.runInContext('batakSeatBadge(r,g,0)',ctx),/BATTI/);assert.match(vm.runInContext('batakWonPile(g,1)',ctx),/3 EL/);
+  r.rules.teams=true;assert.match(vm.runInContext('batakSeatBadge(r,g,2)',ctx),/BATTI/);
+ });
+ 
+@@ -118,8 +118,8 @@ test('Only the highest accepted bidder has the moving golden numeral; the marker
+  assert(!seat(0).includes('batak-bid-leader'));assert.match(seat(1),/En yüksek teklif: 7/);assert.match(seat(0),/Son teklif: 6/);assert.match(seat(0),/>PAS</);assert.match(seat(3),/>TAMAM</);
+  g.phase='trump';g.turn=1;assert.match(seat(1),/İhaleyi aldı: 7/);
+  assert(!vm.runInContext('batakControls(g)',ctx).includes('gold-trump-prompt'));
+- r.seat=1;assert.match(vm.runInContext('batakControls(g)',ctx),/gold-trump-prompt">Kozunu seç/);
+- g.phase='play';assert(!seat(1).includes('batak-bid-leader'));assert.match(seat(1),/0 el/);
++ r.seat=1;assert.match(vm.runInContext('batakControls(g)',ctx),/gold-trump-prompt">KOZUNU SEÇ/);
++ g.phase='play';assert(!seat(1).includes('batak-bid-leader'));assert.doesNotMatch(seat(1),/0 el/);
+  const css=readFileSync('worker/styles.css','utf8');assert.match(css,/animation:bid-gold-trace 1.05s linear infinite/);assert.match(css,/stroke-dashoffset:-34/);assert.match(css,/animation:trump-gold-shine/);
+ });
+ 
+diff --git a/test/chat-room-ui.test.js b/test/chat-room-ui.test.js
+index 03aff89..15f6960 100644
+--- a/test/chat-room-ui.test.js
++++ b/test/chat-room-ui.test.js
+@@ -23,8 +23,8 @@ test('chat contains voice join, leave, mute, members, messages and ends with the
+  assert.match(markup,/id="chatExit">Salona dön<\/button>$/);
+  assert.match(markup,/data-mute-peer="b"/);
+  markup=vm.runInContext("localStream={};chatRoomView('')",context);
+- assert.match(markup,/id="voiceToggle">Sesten çık/);
++ assert.match(markup,/id="voiceToggle">Mikrofonu kapat/);assert.match(markup,/id="voiceLeave">Sesten çık/);
+  assert.match(markup,/id="muteToggle">Sustur/);
+- assert.match(vm.runInContext("muted=true;chatRoomView('')",context),/id="muteToggle">Sesi aç/);
++ assert.match(vm.runInContext("muted=true;chatRoomView('')",context),/id="muteToggle">Mikrofonu aç/);
+  assert.match(src,/bind\('chatExit',returnToSalon\);bind\('voiceToggle',toggleVoice\)/);
+ });
+diff --git a/test/music-ui.test.js b/test/music-ui.test.js
+index cf2f104..495c012 100644
+--- a/test/music-ui.test.js
++++ b/test/music-ui.test.js
+@@ -149,7 +149,7 @@ test('unified music box exposes all/song/folk/mixed filters, batch drop, separat
+  assert.match(src,/\['all','Tümü'\],\['song','Şarkılar'\],\['folk','Türküler'\],\['mixed','Karışık'\]/);
+  assert.match(src,/id="tbFile"[^]*?multiple/);assert.match(src,/tbDrop'\)\.ondrop/);
+  assert.match(src,/id="tbSearch"/);assert.match(src,/id="tbShuffle"/);
+- assert.match(src,/id="clubPersonalEffects"/);assert.match(src,/id="tablePersonalEffects"/);
++ assert.match(src,/id="clubPersonalEffects"/);assert.match(src,/id="personalEffects"/);
+  assert.match(src,/customEffectPlay\(kind,t,context\)/);assert.match(src,/personalEndButtons\(\)/);
+ });
+ 
+@@ -167,7 +167,7 @@ test('personal volume slider immediately adjusts both HTML audio and embedded Yo
+  assert.match(vm.runInContext("musicVolumeMarkup('volumeTest')",ctx),/type="range" min="0" max="100" step="1"/);
+  assert.match(src,/onReady:e=>\{if\(attempt!==musicAttempt\)return;applyMusicVolume\(e.target\)/);
+  assert.match(readFileSync('worker/app.html','utf8'),/id="dockVolumeHost"/);
+- assert.match(src,/id="tableMusicVolume"/);
++ assert.match(src,/musicVolumeMarkup\('tbVolume'\)/);assert.doesNotMatch(src,/id="tableMusicVolume"/);
+ });
+ 
+ test('table and self playback use the same room song but local mute and self selection do not issue room commands',()=>{
+diff --git a/test/okey-ui.test.js b/test/okey-ui.test.js
+index 093b6ae..98cec9c 100644
+--- a/test/okey-ui.test.js
++++ b/test/okey-ui.test.js
+@@ -18,7 +18,7 @@ test('rack displays logo, all tiles and two sorting actions; pile renders four d
+  const h=harness();let markup=h.run('okeyControls(room.game)');
+  assert(markup.includes('rack-emblem'));assert(markup.includes('/icon-192.png'));assert(markup.includes('Seri diz'));assert(markup.includes('Çift diz'));assert(!markup.includes('Denge diz'));assert(!markup.includes('Renge diz'));
+  assert.equal((markup.match(/data-select=/g)||[]).length,22);
+- const piles=h.run('okeyPiles(room.game,0)');assert(piles.includes('Ortadan çek'));assert(piles.includes('Soldan al'));assert(piles.includes('Taş at'));assert(piles.includes('Gösterge'));
++ const piles=h.run('okeyPiles(room.game,0)');assert.match(piles,/stock-number/);assert.doesNotMatch(piles,/>Ortadan çek</);assert(piles.includes('Soldan al'));assert(piles.includes('Taş at'));assert.match(piles,/indicator-line/);assert.doesNotMatch(piles,/>Gösterge</);
+  const c=harness('classic');const classic=c.run('okeyControls(room.game)');assert.equal((classic.match(/data-select=/g)||[]).length,15);assert(!classic.includes('Denge diz'));assert(classic.includes('Çift diz'));
+ });
+ test('mobile double-tap sends exactly one valid action, single tap only selects',()=>{
+@@ -88,7 +88,7 @@ test('101 and normal Okey place nameplates with each corresponding discard in a
+   assert.match(html,/okey-station-left[^]*?Sol oyuncu[^]*?data-discard-seat="3"/);
+   assert.match(html,/okey-station-next[^]*?Sağ oyuncu[^]*?data-discard-seat="1"/);
+   assert.match(html,/okey-station-right[^]*?Kemal[^]*?data-discard-seat="0"/);
+-  assert.match(html,/okey-center-stock[^]*?Ortadan çek[^]*?Gösterge/);
++  assert.match(html,/okey-center-stock[^]*?stock-number[^]*?indicator-line/);
+  }
+  assert.match(readFileSync('worker/styles.css','utf8'),/grid-template-areas:"\. across \." "left stock next" "\. right \."/);
+ });
+@@ -125,7 +125,7 @@ test('101 displays four named grid zones, all open groups, dynamic extension tar
+  const h=harness();h.ctx.room.seats=[{name:'Kemal'},{name:'Bir'},{name:'İki'},{name:'Üç'}];h.game.indicatorColor=3;h.game.indicatorRank=1;h.game.opened=['sets','sets',null,null];
+  h.game.openingValues=[120,130,null,null];h.game.rules.escalating=true;h.game.discardPenalties=[101,0,0,0];
+  h.game.melds=Array.from({length:8},(_,i)=>({seat:i%4,cards:[3,4,5],pair:false}));h.ctx.selected=[6];
+- let html=h.run('okeyMeldBoard(room.game,0)');assert.equal((html.match(/data-open-seat=/g)||[]).length,4);assert.equal((html.match(/class="okey-table-group/g)||[]).length,8);assert.match(html,/Kemal/);assert.match(html,/130 açtı/);assert.match(html,/En yüksek açılış: 130/);assert.match(html,/data-extend=/);assert.match(html,/\+101 ceza/);
++ let html=h.run('okeyMeldBoard(room.game,0)');assert.equal((html.match(/data-open-seat=/g)||[]).length,4);assert.equal((html.match(/class="okey-table-group/g)||[]).length,8);assert.match(html,/Kemal/);assert.match(html,/130 açtı/);assert.doesNotMatch(html,/En yüksek açılış: 130/);assert.match(html,/data-extend=/);assert.match(html,/\+101 ceza/);
+  h.game.melds=h.game.melds.map(m=>({...m,cards:[3,4,5,6]}));html=h.run('okeyMeldBoard(room.game,0)');assert.doesNotMatch(html,/data-extend=/);
+ });
+ 
+@@ -185,7 +185,7 @@ test('classic profiles show Turkish initials centered on the four edges while fi
+ test('Okey draw phase uses SIRA SENDE and rack undo replaces the fake flip button',()=>{
+  const h=harness('classic');h.game.step='draw';
+  let html=h.run('okeyControls(room.game)');
+- assert.match(html,/SIRA SENDE/);assert.doesNotMatch(html,/data-draw="stock"/);
++ assert.match(h.run('compactSeatMarkup(room,room.game,0,true)'),/SIRA SENDE/);assert.doesNotMatch(html,/SIRA SENDE/);assert.doesNotMatch(html,/data-draw="stock"/);
+  assert.match(html,/id="undoRack">Geri al/);assert.doesNotMatch(html,/id="flipFake"/);
+  assert.match(readFileSync('worker/styles.css','utf8'),/conic-gradient\(#ffdb62 var\(--remaining/);
+  h.run("changeRackMode('pairs')");h.run('undoRack()');assert.equal(h.run('activeRackMode(room.game)'),'sets');
+diff --git a/test/tavla-ui.test.js b/test/tavla-ui.test.js
+index e5ab31b..bd6231f 100644
+--- a/test/tavla-ui.test.js
++++ b/test/tavla-ui.test.js
+@@ -10,9 +10,9 @@ test('Tavla lobby and match always display navigation, 24 points, start and roll
+  const ctx=vm.createContext({room,esc:String,botPreference:true,compactSeatMarkup:(_,g,i)=>'<b>'+i+'</b>',turnSettings:()=>'',voicePanel:()=>'',reactionChip:()=>'',bind:(id,fn)=>bindings[id]=fn,returnToSalon:()=>actions.push('salon'),busy:false,$:()=>null,toast:()=>{},play:a=>actions.push(a),document:{querySelectorAll:()=>[]}});
+  vm.runInContext(source.slice(source.indexOf('let bgSelected=null'),source.indexOf('function tableView()')),ctx);
+  const view=()=>vm.runInContext('tavlaView()',ctx);
+- let html=view();assert.match(html,/id="start"[^>]*>Tavla oyna/);assert.match(html,/id="tavlaSalon"/);assert.match(html,/tavla-table-layout/);assert.match(html,/data-bg-off/);assert.equal((html.match(/data-bg-point=/g)||[]).length,24);assert.equal((html.match(/tavla-point tavla-bottom/g)||[]).length,12);assert(!/class="tavla-point bottom/.test(html));assert(source.includes("querySelector('nav.bottom')"));
++ let html=view();assert.match(html,/id="start"[^>]*>BAŞLA/);assert.match(html,/id="tavlaSalon"/);assert.match(html,/id="startInvite"[^>]*>DAVET ET/);assert.match(html,/tavla-table-layout/);assert.match(html,/data-bg-off/);assert.equal((html.match(/data-bg-point=/g)||[]).length,24);assert.equal((html.match(/tavla-point tavla-bottom/g)||[]).length,12);assert(!/class="tavla-point bottom/.test(html));assert(source.includes("querySelector('nav.bottom')"));
+  const g=bgNew();room.game=bgPublic(g,0);
+- html=view();assert.match(html,/id="bgRoll"\s*>🎲 Zar at/);assert.match(html,/Zar bekleniyor/);assert.match(html,/id="tavlaSalon"/);
++ html=view();assert.match(html,/id="bgRoll"\s*>🎲 Zar at/);assert.match(html,/tavla-brand/);assert.match(html,/id="tavlaSalon"/);
+  vm.runInContext('bindTavla()',ctx);bindings.bgRoll();bindings.tavlaSalon();assert.equal(actions[0].kind,'roll');assert.equal(actions[1],'salon');
+  bgAction(g,0,{kind:'roll'});room.game=bgPublic(g,0);html=view();assert.match(html,/id="bgRoll" disabled/);assert.equal((html.match(/class="tavla-die die-/g)||[]).length,2);
+  room.seat=null;room.game=bgPublic(g,-1);assert.match(view(),/Seyirci olarak izliyorsun/);assert.match(view(),/id="tavlaSalon"/);
+diff --git a/test/v79-table-ui.test.js b/test/v79-table-ui.test.js
+new file mode 100644
+index 0000000..9325c38
+--- /dev/null
++++ b/test/v79-table-ui.test.js
+@@ -0,0 +1,42 @@
++import test from 'node:test';
++import assert from 'node:assert/strict';
++import vm from 'node:vm';
++import {readFileSync} from 'node:fs';
++const source=readFileSync('worker/client.js','utf8');
++const slice=(a,b)=>source.slice(source.indexOf(a),source.indexOf(b));
++test('every waiting table has start directly followed by invitation; a finished Batak has no redundant robot controls',()=>{
++ const ctx=vm.createContext({botPreference:true});
++ vm.runInContext(slice('function startTableControls','function tavlaView'),ctx);
++ for(const type of ['batak','hoskin','okey','classic','tavla']){
++  const markup=vm.runInContext('startTableControls(true,null)',ctx);
++  assert.match(markup,/id="start"[^>]*>BAŞLA<\/button><button[^>]*id="startInvite"[^>]*>DAVET ET/);
++  if(type==='batak'){ctx.g={type,phase:'done'};assert.doesNotMatch(vm.runInContext('startTableControls(true,g)',ctx),/autoBots|startInvite/)}
++ }
++ assert.match(source,/id="createBack"/);assert.match(source,/id="createHome"/);assert.match(source,/id="tableBack"/);assert.match(source,/id="tableHome"/);
++});
++test('invitation headline and all three choices are actionable and identify the inviter',()=>{
++ const notice={hidden:true,innerHTML:'',querySelectorAll:()=>[]};const actions={};let opened=0,answers=[];
++ const ctx=vm.createContext({$:id=>id==='tableInviteNotice'?notice:null,access:{kind:'member'},room:null,gameTitle:t=>t,esc:String,bind:(id,fn)=>actions[id]=fn,openPendingInvites:()=>opened++,answerInvitation:async(i,a)=>{answers.push([i.id,a]);return true}});
++ vm.runInContext(slice('let tableInviteAnswering=','function inviteDialog()'),ctx);
++ ctx.data={me:'a',invites:[{id:'inv1',kind:'table',recipient:'a',status:'pending',label:'Kemal',game:'tavla'}]};
++ vm.runInContext('showTableInvite(data)',ctx);
++ assert.match(notice.innerHTML,/Kemal seni tavla masasına davet ediyor/);
++ actions.openInviteBubble();assert.equal(opened,1);
++ assert.match(notice.innerHTML,/Onayla/);assert.match(notice.innerHTML,/Reddet/);assert.match(notice.innerHTML,/Meşgulüm/);
++ return actions.busyTableInvite().then(()=>{assert.deepEqual(answers,[['inv1','later']]);assert.equal(notice.hidden,true)});
++});
++test('remaining suit groups never include empty groups after trump and a single remaining group takes full width',()=>{
++ const ctx=vm.createContext({room:{seat:0},g:{type:'batak',phase:'play',turn:0,hand:[26,27,30],trump:0,legal:[26,27],trick:[]},esc:String,card:c=>'<button type="button">'+c+'</button>',hoCard:c=>'<button type="button">'+c+'</button>'});
++ vm.runInContext(slice('function sortedCardGroups','function okeyControls'),ctx);
++ const html=vm.runInContext('cardHand(g)',ctx);
++ assert.match(html,/suits-1/);assert.equal((html.match(/data-suit-group=/g)||[]).length,1);assert.match(html,/Karo/);assert.doesNotMatch(html,/Maça|Kupa|Sinek/);
++});
++test('profiles retain active links for all occupied seats and the drag ghost survives incoming renders',()=>{
++ assert.match(source,/function seatReactionAttrs\(r,m\)\{return m\?\.id\?/);
++ assert.match(source,/if\(batakDrag&&tab==='table'&&batakDrag.room===room.id\)\{batakRenderPending=true;return\}/);
++ const drag=slice('function bindBatakSwipe','let lastBatakTap');
++ assert.match(drag,/setPointerCapture/);assert.match(drag,/d.ghost.style.left=e.clientX/);
++ assert.doesNotMatch(drag,/d.ghost\?\.remove\(\);d.ghost=null/);
++ const profile=slice('function seatProfileDialog','function bindSeatReactions');
++ assert.match(profile,/profileMessage/);assert.match(profile,/profileEmoji/);assert.match(profile,/profileVoice/);assert.match(profile,/seatPhoto/);
++});
+diff --git a/worker/app.html b/worker/app.html
+index caabaa5..bf8c604 100644
+--- a/worker/app.html
++++ b/worker/app.html
+@@ -1,3 +1,3 @@
+ <!doctype html>
+ <html lang="tr"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#2b2018"><meta name="description" content="Dostlarla Tavla, Batak, 101 Okey, OKEY ve HOŞKİN; canlı kahvehane atmosferi."><meta name="apple-mobile-web-app-capable" content="yes"><link rel="apple-touch-icon" href="/icon-192.png"><link rel="manifest" href="/manifest.webmanifest"><link rel="stylesheet" href="/styles.css?v=46"><link rel="icon" href="/icon-192.png"><title>Kahve Zamanı</title><script src="/app.js?v=46" defer></script></head>
+-<body><div class="cafe-scene" aria-hidden="true"></div><header><a class="brand" href="/"><img src="/icon-192.png" alt=""><div><b>KAHVE ZAMANI</b><small>Dostlarla oyun keyfi</small></div></a><div class="row"><button class="subtle" id="admin" hidden>Yönetim</button><button class="subtle" id="install">Yükle</button><button class="subtle" id="clubMenu" aria-expanded="false" aria-controls="salonMenuPanel" hidden><span class="salon-hamburger" aria-hidden="true"><i></i><i></i><i></i></span><span id="clubMenuLabel">MENÜ</span></button><button class="secondary" id="turkuboxOpen" aria-label="MüzikBox – YouTube veya ses dosyası" title="Masada müzik oynat">♫ MÜZİKBOX</button><button class="subtle" id="headerMusicToggle">MÜZİK AÇ</button><button id="musicMini" class="music-mini" aria-label="Müzik penceresine dön" title="Müzik penceresine dön" hidden>♫</button></div><button type="button" id="salonProfile" aria-label="Profilim" hidden><span class="salon-profile-top"><span id="salonAvatar"><span class="salon-avatar-placeholder" aria-hidden="true"><i></i></span></span><strong>Profil</strong></span><span id="salonGP">GP —</span></button><nav id="salonMenuPanel" aria-label="Ana menü" hidden></nav></header><aside id="gameMusicBubble" class="game-music-bubble" aria-label="Taşınabilir müzik kontrolü" hidden><button type="button" id="bubbleDragHandle" aria-label="Müzik balonunu taşı" title="Basılı tut ve sürükle">⠿</button><button type="button" id="bubbleMusicBox" class="bubble-music-icon" aria-label="Müzik kutusu" title="Müzik kutusu">♫</button><div class="bubble-music-info"><strong id="bubbleMusicTitle">Müzik</strong><small id="bubbleMusicMode"></small></div><input type="range" id="bubbleMusicVolume" data-music-volume min="0" max="100" step="1" value="16" aria-label="Müzik ses seviyesi"><output data-music-volume-output>16%</output><button type="button" class="secondary bubble-mute" data-music-mute>🔇 Sessiz</button><button type="button" id="bubbleMusicRetry" class="secondary" hidden>▶ Dinle</button><button type="button" id="bubbleMusicSource" class="secondary" hidden>Kaynağa dön</button></aside><aside id="youtubeDock" class="youtube-dock" hidden><div class="row"><strong id="mediaDockTitle" class="grow">YouTube</strong><button id="resizeYoutubeDock" class="subtle" type="button" aria-pressed="false" aria-label="Müzik çaları küçült" hidden>− Küçült</button><button id="closeYoutubeDock" class="subtle">Durdur ×</button></div><div id="dockVolumeHost"></div><div class="youtube-frame"></div><small id="youtubeStatus" role="status" hidden></small><a id="youtubeExternal" target="_blank" rel="noopener noreferrer" hidden>YouTube’da aç</a></aside><main id="app" aria-live="polite"></main><footer class="android-download" aria-label="Android uygulaması"><strong>Baykeproduction ©</strong><a class="primary android-download-link" href="/android-download">Android uygulamasını indir</a></footer><div id="toast" role="status"></div><div id="audio"></div><audio id="gameMelody" preload="none" loop></audio><audio id="musicPlayer" preload="none"></audio><input id="musicFile" type="file" accept="audio/*" hidden><dialog id="dialog"><div id="dialogContent"></div></dialog></body></html>
++<body><div class="cafe-scene" aria-hidden="true"></div><header><a class="brand" href="/"><img src="/icon-192.png" alt=""><div><b>KAHVE ZAMANI</b><small>Dostlarla oyun keyfi</small></div></a><div class="row"><button class="subtle" id="admin" hidden>Yönetim</button><button class="subtle" id="install">Yükle</button><button class="subtle" id="clubMenu" aria-expanded="false" aria-controls="salonMenuPanel" hidden><span class="salon-hamburger" aria-hidden="true"><i></i><i></i><i></i></span><span id="clubMenuLabel">MENÜ</span></button><button class="secondary" id="turkuboxOpen" aria-label="MüzikBox – YouTube veya ses dosyası" title="Masada müzik oynat">♫ MÜZİKBOX</button><button class="subtle" id="headerMusicToggle">MÜZİK AÇ</button><button id="musicMini" class="music-mini" aria-label="Müzik penceresine dön" title="Müzik penceresine dön" hidden>♫</button></div><button type="button" id="salonProfile" aria-label="Profilim" hidden><span class="salon-profile-top"><span id="salonAvatar"><span class="salon-avatar-placeholder" aria-hidden="true"><i></i></span></span><strong>Profil</strong></span><span id="salonGP">GP —</span></button><nav id="salonMenuPanel" aria-label="Ana menü" hidden></nav></header><aside id="gameMusicBubble" class="game-music-bubble" aria-label="Taşınabilir müzik kontrolü" hidden><button type="button" id="bubbleDragHandle" aria-label="Müzik balonunu taşı" title="Basılı tut ve sürükle">⠿</button><button type="button" id="bubbleMusicBox" class="bubble-music-icon" aria-label="Müzik kutusu" title="Müzik kutusu">♫</button><div class="bubble-music-info"><strong id="bubbleMusicTitle">Müzik</strong><small id="bubbleMusicMode"></small></div><input type="range" id="bubbleMusicVolume" data-music-volume min="0" max="100" step="1" value="16" aria-label="Müzik ses seviyesi"><output data-music-volume-output>16%</output><button type="button" class="secondary bubble-mute" data-music-mute>🔇 Sessiz</button><button type="button" id="bubbleMusicRetry" class="secondary" hidden>▶ Dinle</button><button type="button" id="bubbleMusicSource" class="secondary" hidden>Kaynağa dön</button></aside><aside id="youtubeDock" class="youtube-dock" hidden><div class="row"><strong id="mediaDockTitle" class="grow">YouTube</strong><button id="resizeYoutubeDock" class="subtle" type="button" aria-pressed="false" aria-label="Müzik çaları küçült" hidden>− Küçült</button><button id="closeYoutubeDock" class="subtle">Durdur ×</button></div><div id="dockVolumeHost"></div><div class="youtube-frame"></div><small id="youtubeStatus" role="status" hidden></small><a id="youtubeExternal" target="_blank" rel="noopener noreferrer" hidden>YouTube’da aç</a></aside><aside id="tableInviteNotice" class="table-invite-notice" aria-live="polite" hidden></aside><main id="app" aria-live="polite"></main><footer class="android-download" aria-label="Android uygulaması"><strong>Baykeproduction ©</strong><a class="primary android-download-link" href="/android-download">Android uygulamasını indir</a></footer><div id="toast" role="status"></div><div id="audio"></div><audio id="gameMelody" preload="none" loop></audio><audio id="musicPlayer" preload="none"></audio><input id="musicFile" type="file" accept="audio/*" hidden><dialog id="dialog"><div id="dialogContent"></div></dialog></body></html>
+diff --git a/worker/client.js b/worker/client.js
+index c02a2b8..aa32109 100644
+--- a/worker/client.js
++++ b/worker/client.js
+@@ -242,7 +242,7 @@ const CHAT_ID='000000000000000000000001';
+ const sessionKey=id=>'kahve.session.'+id;let urlRoom=new URLSearchParams(location.search).get('room');
+ const getSaved=id=>{try{return JSON.parse(localStorage.getItem(sessionKey(id))||'null')}catch{return null}};
+ const setSaved=()=>{if(room&&token){localStorage.setItem(sessionKey(room.id),JSON.stringify({token,name:room.memberName}));localStorage.setItem('kahve.lastRoom',room.id);localStorage.setItem('kahve.name',room.memberName)}};
+-const toast=msg=>{const t=$('toast');t.textContent=msg;t.style.display='block';clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.style.display='none',3200)};
++const toast=(msg,action=null)=>{const t=$('toast');t.textContent=msg;t.style.display='block';t.onclick=action?()=>{t.style.display='none';action()}:null;t.tabIndex=action?0:-1;t.setAttribute('role',action?'button':'status');t.onkeydown=action?e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();t.click()}}:null;clearTimeout(toastTimer);toastTimer=setTimeout(()=>t.style.display='none',action?12000:3200)};
+ const name=()=>access?.kind==='member'?access.label:localStorage.getItem('kahve.name')||'';
+ const shareURL=()=>location.origin+'/?room='+room.id;
+ const gameTitle=t=>t==='chat'?'Muhabbet Odası':t==='tavla'?'Tavla':t==='batak'?'Batak':t==='hoskin'?'HOŞKİN':t==='classic'?'OKEY':'101 Okey';
+@@ -327,11 +327,11 @@ function openTablesDialog(){
+  if(!room)refreshLobby();bind('refreshLobby',refreshLobby);bind('resumeLast',()=>joinPrompt(last,true));bind('closeTables',closeDialog);
+  $('joinForm').onsubmit=e=>{e.preventDefault();const val=$('inviteInput').value.trim();let id=val;try{id=new URL(val).searchParams.get('room')||val}catch{}if(!/^[a-f0-9]{24}$/i.test(id))return toast('Geçerli davet bağlantısını gir.');joinPrompt(id.toLowerCase())};
+ }
+-function createDialog(type,hoMode='three'){if(!hoModes.some(x=>x[0]===hoMode))hoMode='three';dialog(`<h2> ${gameTitle(type)}${type==='hoskin'?' · '+hoModeLabel(hoMode):''} masası aç</h2><form class="stack" id="createForm"><label for="myName">Adın</label><input id="myName" required maxlength="32" value="${esc(name())}" placeholder="Adın" ${access.kind==='member'?'readonly':''}><label for="tableName">Masa adı</label><input id="tableName" maxlength="40" placeholder="Örn. Dost meclisi">${type==='tavla'?'<label for="tavlaMode">Oyun biçimi</label><select id="tavlaMode"><option value="normal">Normal Tavla</option><option value="timed">Süreli Tavla</option></select><label for="tavlaSeconds">Hamle süresi</label><select id="tavlaSeconds" disabled><option value="10">10 saniye</option><option value="20">20 saniye</option><option value="30" selected>30 saniye</option><option value="60">60 saniye</option><option value="120">120 saniye</option></select>':type==='hoskin'?hoSettings(hoMode):'<label for="gameTeams">Oyun biçimi</label><select id="gameTeams"><option value="solo">Tekli</option><option value="teams">Eşli (karşılıklı koltuklar)</option></select>'}${type==='okey'?'<label for="okey101Mode">Açma biçimi</label><select id="okey101Mode"><option value="normal">Normal 101</option><option value="escalating">Katlamalı 101</option></select>':type==='classic'?'<label class="check-line"><input id="indicatorMode" type="checkbox"> Göstergeli Okey</label><label class="check-line"><input id="coloredMode" type="checkbox"> Renkli Okey · Katlamalı</label>':''}${['okey','batak'].includes(type)?choiceTabs('createHands','Maç uzunluğu',[9,11],9,type==='okey'?' oyun':' el'):''}<button class="primary">Masayı oluştur</button><button type="button" class="subtle" id="cancelDialog">Vazgeç</button><div id="formError" class="error"></div></form>`);$('cancelDialog').onclick=closeDialog;bindChoiceTabs();if(type==='tavla')$('tavlaMode').onchange=()=>{$('tavlaSeconds').disabled=$('tavlaMode').value!=='timed'};$('createForm').onsubmit=async e=>{e.preventDefault();let b=e.submitter;b.disabled=true;try{await req('create',{type,name:$('myName').value,title:$('tableName').value,rules:type==='hoskin'?{mode:hoMode,target:+$('hoTarget').value,noTrick:$('hoNoTrick').checked}:{teams:$('gameTeams')?.value==='teams',indicator:!!$('indicatorMode')?.checked,colored:!!$('coloredMode')?.checked,escalating:$('okey101Mode')?.value==='escalating',hands:Number($('createHands')?.value??9),timed:$('tavlaMode')?.value==='timed',seconds:+($('tavlaSeconds')?.value||30)}});afterJoin()}catch(e){$('formError').textContent=e.message;b.disabled=false}}}
++function createDialog(type,hoMode='three'){if(!hoModes.some(x=>x[0]===hoMode))hoMode='three';dialog(`<form class="stack" id="createForm"><label for="myName">Adın</label><input id="myName" required maxlength="32" value="${esc(name())}" placeholder="Adın" ${access.kind==='member'?'readonly':''}><label for="tableName">Masa adı</label><input id="tableName" maxlength="40" placeholder="Örn. Dost meclisi">${type==='tavla'?'<label for="tavlaMode">Oyun biçimi</label><select id="tavlaMode"><option value="normal">Normal Tavla</option><option value="timed">Süreli Tavla</option></select><label for="tavlaSeconds">Hamle süresi</label><select id="tavlaSeconds" disabled><option value="10">10 saniye</option><option value="20">20 saniye</option><option value="30" selected>30 saniye</option><option value="60">60 saniye</option><option value="120">120 saniye</option></select>':type==='hoskin'?hoSettings(hoMode):'<label for="gameTeams">Oyun biçimi</label><select id="gameTeams"><option value="solo">Tekli</option><option value="teams">Eşli (karşılıklı koltuklar)</option></select>'}${type==='okey'?'<label for="okey101Mode">Açma biçimi</label><select id="okey101Mode"><option value="normal">Normal 101</option><option value="escalating">Katlamalı 101</option></select>':type==='classic'?'<label class="check-line"><input id="indicatorMode" type="checkbox"> Göstergeli Okey</label><label class="check-line"><input id="coloredMode" type="checkbox"> Renkli Okey · Katlamalı</label>':''}${['okey','batak'].includes(type)?choiceTabs('createHands','Maç uzunluğu',[9,11],9,type==='okey'?' oyun':' el'):''}<button class="primary">Masayı oluştur</button><button type="button" class="subtle" id="cancelDialog">Vazgeç</button><div class="row"><button type="button" class="secondary grow" id="createBack">‹ Geri</button><button type="button" class="secondary grow" id="createHome">Ana sayfaya dön</button></div><div id="formError" class="error"></div></form>`);$('cancelDialog').onclick=closeDialog;bind('createBack',closeDialog);bind('createHome',()=>{closeDialog();home()});bindChoiceTabs();if(type==='tavla')$('tavlaMode').onchange=()=>{$('tavlaSeconds').disabled=$('tavlaMode').value!=='timed'};$('createForm').onsubmit=async e=>{e.preventDefault();let b=e.submitter;b.disabled=true;try{await req('create',{type,name:$('myName').value,title:$('tableName').value,rules:type==='hoskin'?{mode:hoMode,target:+$('hoTarget').value,noTrick:$('hoNoTrick').checked}:{teams:$('gameTeams')?.value==='teams',indicator:!!$('indicatorMode')?.checked,colored:!!$('coloredMode')?.checked,escalating:$('okey101Mode')?.value==='escalating',hands:Number($('createHands')?.value??9),timed:$('tavlaMode')?.value==='timed',seconds:+($('tavlaSeconds')?.value||30)}});afterJoin()}catch(e){$('formError').textContent=e.message;b.disabled=false}}}
+ function joinPrompt(id,attempt=false,role='player'){const saved=getSaved(id),isTalk=id===CHAT_ID||id.startsWith('ffffca');if((attempt||id===urlRoom)&&saved){token=saved.token;req('state',{room:id,token}).then(afterJoin).catch(()=>{token='';localStorage.removeItem(sessionKey(id));joinPrompt(id,false,role)});if(attempt||id===urlRoom){if(id===urlRoom)history.replaceState(null,'','/?room='+id);return}}
+- dialog(`<h2>${isTalk?'Muhabbet Odasına katıl':'Masaya katıl'}</h2><form id="joinDialog" class="stack"><label for="guestName">Adın</label><input id="guestName" required maxlength="32" value="${esc(name())}" placeholder="Adın" ${access.kind==='member'?'readonly':''}>${isTalk?'<p class="muted">Mikrofonunu istediğin zaman açabilir veya yazılı sohbet edebilirsin.</p>':`<label for="guestRole">Katılım şekli</label><select id="guestRole"><option value="player" ${role==='player'?'selected':''}>Oyuncu (boş koltuk varsa)</option><option value="spectator" ${role==='spectator'?'selected':''}>Seyirci</option></select>`}<button class="primary">${isTalk?'Sohbete katıl':'Masaya katıl'}</button><button type="button" class="subtle" id="cancelDialog">Vazgeç</button><div id="formError" class="error"></div></form>`);$('cancelDialog').onclick=()=>{closeDialog();history.replaceState(null,'','/');home()};$('joinDialog').onsubmit=async e=>{e.preventDefault();let b=e.submitter;b.disabled=true;try{token=saved?.token||'';await req('join',{room:id,name:$('guestName').value,role:isTalk?'spectator':$('guestRole').value});afterJoin()}catch(e){$('formError').textContent=e.message;b.disabled=false}};
++ dialog(`<h2>${isTalk?'Muhabbet Odasına katıl':'Masaya katıl'}</h2><form id="joinDialog" class="stack"><label for="guestName">Adın</label><input id="guestName" required maxlength="32" value="${esc(name())}" placeholder="Adın" ${access.kind==='member'?'readonly':''}>${isTalk?'<p class="muted">Mikrofonunu istediğin zaman açabilir veya yazılı sohbet edebilirsin.</p>':`<label for="guestRole">Katılım şekli</label><select id="guestRole"><option value="player" ${role==='player'?'selected':''}>Oyuncu (boş koltuk varsa)</option><option value="spectator" ${role==='spectator'?'selected':''}>Seyirci</option></select>`}<button class="primary">${isTalk?'Sohbete katıl':'Masaya katıl'}</button><button type="button" class="subtle" id="cancelDialog">Vazgeç</button><div class="row"><button type="button" class="secondary grow" id="createBack">‹ Geri</button><button type="button" class="secondary grow" id="createHome">Ana sayfaya dön</button></div><div id="formError" class="error"></div></form>`);$('cancelDialog').onclick=()=>{closeDialog();history.replaceState(null,'','/');home()};$('joinDialog').onsubmit=async e=>{e.preventDefault();let b=e.submitter;b.disabled=true;try{token=saved?.token||'';await req('join',{room:id,name:$('guestName').value,role:isTalk?'spectator':$('guestRole').value});afterJoin()}catch(e){$('formError').textContent=e.message;b.disabled=false}};
+ }
+-function afterJoin(){botPreference=room.game?room.autoBots:true;clearInterval(lobbyTimer);closeDialog();history.replaceState(null,'','/?room='+room.id);tab=room.type==='chat'?'chat':'table';render();window.scrollTo({top:0,behavior:'instant'});clearInterval(pollTimer);pollTimer=setInterval(poll,750)}
++function afterJoin(){botPreference=room.game?room.autoBots:true;clearInterval(lobbyTimer);closeDialog();history.replaceState(null,'','/?room='+room.id);tab=room.type==='chat'?'chat':'table';render();window.scrollTo({top:0,behavior:'instant'});clearInterval(pollTimer);pollTimer=setInterval(poll,750);enableRoomListening()}
+ async function poll(){
+  if(!room||pollBusy||busy)return;pollBusy=true;
+  const epoch=roomEpoch,controller=new AbortController();pollAbort=controller;
+@@ -345,27 +345,28 @@ let tableMenuOpen=false,tableGamesOpen=false,tableHoModesOpen=false,tablePanel=n
+ function tableTargetMember(){return room?.seats?.find(m=>m?.id===tableTarget&&m.online&&!m.bot&&m.id!==room.me)||null}
+ function tableShell(draft){
+  const target=tableTargetMember(),chosen=room.seats.find(m=>m?.id===tableTarget),title=chosen?chosen.name:'Masa';
+- return `<div class="table-shell" data-game="${esc(room.type)}" data-phase="${esc(room.game?.phase||'waiting')}"><div class="table-title"><strong>${esc(clubTitle.toLocaleUpperCase('tr-TR'))}</strong>${!connected?'<span class="connection">Bağlantı aranıyor…</span>':''}</div>
+- <aside class="table-rail table-left"><button class="rail-key" id="gameMenuToggle" aria-controls="gameMenuPanel" aria-expanded="${tableMenuOpen}"><span>☰</span>Menü</button><div id="gameMenuPanel" class="table-flyout menu-flyout" ${tableMenuOpen?'':'hidden'}><div class="flyout-head"><strong>Menü</strong><button class="subtle" id="gameMenuClose" aria-label="Menüyü kapat">×</button></div><small class="menu-room">${esc(room.name)}</small><strong class="gp-pill">GP: ${formatGP(room.gp)}</strong><div class="menu-buttons"><button id="tableGamesToggle" class="secondary" aria-expanded="${tableGamesOpen}" aria-controls="tableGamesList">Oyunlar <span aria-hidden="true">${tableGamesOpen?'−':'+'}</span></button><div id="tableGamesList" class="table-game-list" ${tableGamesOpen?'':'hidden'}>${['classic','okey','batak','hoskin','tavla'].map(type=>type==='hoskin'?'<button class="secondary" id="tableHoToggle" aria-expanded="'+tableHoModesOpen+'" aria-controls="tableHoModes">HOŞKİN '+(tableHoModesOpen?'−':'+')+'</button><div id="tableHoModes" class="ho-mode-list" '+(tableHoModesOpen?'':'hidden')+'>'+hoModeButtons()+'</div>':'<button class="secondary" data-table-game="'+type+'">'+esc(gameTitle(type))+'</button>').join('')}</div><button id="tableMusicBox" class="secondary">♫ Müzik kutusu</button><button id="tableSharedMusic" class="secondary">♫ Masa müziği</button><button id="tableSelfMusic" class="secondary">🎧 Self müziğim</button><small id="tableMusicMenuStatus" class="muted"></small><button type="button" class="secondary" data-table-listen>${tableListenLabel()}</button><button id="tablePersonalEffects" class="secondary">Özel oyun sesleri</button><button id="tableMusicToggle" class="secondary">Müzik aç</button><button id="tableMusicVolume" class="secondary">🔊 Müzik sesi</button><button id="tableMusicControl" class="secondary" ${$('musicMini').hidden?'hidden':''}>Müzik çalar</button><button id="invite" class="secondary">Davet et</button><button id="tablePeople" class="secondary">Katılımcılar</button><button id="tableClub" class="secondary">Profil ve ayarlar</button></div><div id="tableMenuExtras" class="stack"></div><button id="tableSalon" class="secondary wide">‹ Salona dön</button></div></aside>
++ return `<div class="table-shell" data-game="${esc(room.type)}" data-phase="${esc(room.game?.phase||'waiting')}"><div class="table-title">${!connected?'<span class="connection">Bağlantı aranıyor…</span>':''}<button class="secondary" id="tableBack">‹ Geri</button><button class="secondary" id="tableHome">Ana sayfaya dön</button></div>
++ <aside class="table-rail table-left"><button class="rail-key" id="gameMenuToggle" aria-controls="gameMenuPanel" aria-expanded="${tableMenuOpen}"><span>☰</span>Menü</button><div id="gameMenuPanel" class="table-flyout menu-flyout" ${tableMenuOpen?'':'hidden'}><div class="flyout-head"><strong>Menü</strong><button class="subtle" id="gameMenuClose" aria-label="Menüyü kapat">×</button></div><small class="menu-room">${esc(room.name)}</small><strong class="gp-pill">GP: ${formatGP(room.gp)}</strong><div class="menu-buttons"><button id="tableGamesToggle" class="secondary" aria-expanded="${tableGamesOpen}" aria-controls="tableGamesList">Oyunlar <span aria-hidden="true">${tableGamesOpen?'−':'+'}</span></button><div id="tableGamesList" class="table-game-list" ${tableGamesOpen?'':'hidden'}>${['classic','okey','batak','hoskin','tavla'].map(type=>type==='hoskin'?'<button class="secondary" id="tableHoToggle" aria-expanded="'+tableHoModesOpen+'" aria-controls="tableHoModes">HOŞKİN '+(tableHoModesOpen?'−':'+')+'</button><div id="tableHoModes" class="ho-mode-list" '+(tableHoModesOpen?'':'hidden')+'>'+hoModeButtons()+'</div>':'<button class="secondary" data-table-game="'+type+'">'+esc(gameTitle(type))+'</button>').join('')}</div><button id="tableMusicBox" class="secondary">♫ Müzik</button><button id="invite" class="secondary">Davet et</button><button id="tablePeople" class="secondary">Katılımcılar</button><button id="tableClub" class="secondary">Profil ve ayarlar</button></div><div id="tableMenuExtras" class="stack"></div><button id="tableSalon" class="secondary wide">‹ Salona dön</button></div></aside>
+  <section class="table-surface" id="tableSurface">${tableView()}</section>
+- <aside class="table-rail table-right"><button class="rail-key" id="tableEmojiOpen" aria-controls="gameRightPanel" aria-expanded="${tablePanel==='emoji'}"><span>☺</span>Emoji</button><button class="rail-key" id="tableChatOpen" aria-controls="gameRightPanel" aria-expanded="${tablePanel==='chat'}"><span>✉</span>Mesaj</button><div id="gameRightPanel" class="table-flyout right-flyout" ${tablePanel?'':'hidden'}><div class="flyout-head"><strong>${esc(title)}</strong><button class="subtle" id="tablePanelClose" aria-label="Bölümü kapat">×</button></div><div class="row right-tabs"><button id="rightEmojiTab" class="${tablePanel==='emoji'?'primary':'secondary'}">☺ Emoji</button><button id="rightChatTab" class="${tablePanel==='chat'?'primary':'secondary'}">✉ Mesaj</button>${tableTarget?'<button id="clearTableTarget" class="subtle" aria-label="Tüm masaya dön">Tümü</button>':''}</div>
++ <aside class="table-rail table-right"><div id="gameRightPanel" class="table-flyout right-flyout" ${tablePanel?'':'hidden'}><div class="flyout-head"><strong>${esc(title)}</strong><button class="subtle" id="tablePanelClose" aria-label="Bölümü kapat">×</button></div><div class="row right-tabs"><button id="rightEmojiTab" class="${tablePanel==='emoji'?'primary':'secondary'}">☺ Emoji</button><button id="rightChatTab" class="${tablePanel==='chat'?'primary':'secondary'}">✉ Mesaj</button>${tableTarget?'<button id="clearTableTarget" class="subtle" aria-label="Tüm masaya dön">Tümü</button>':''}</div>
+  <div id="tableEmojiContent" ${tablePanel==='emoji'?'':'hidden'}><div class="table-emojis">${reactions.map(([emoji,label])=>`<button type="button" class="secondary" data-table-emoji="${esc(emoji)}" title="${esc(label)}" aria-label="${esc(label)}">${esc(emoji)}</button>`).join('')}</div><button id="tableJokes" class="secondary wide">Şakalar ve tebrikler</button></div>
+  <section id="tableChatContent" class="stack" ${tablePanel==='chat'?'':'hidden'}><small class="muted">${target?'@'+esc(target.name)+' kişisine hitaben · mesaj masadaki herkese görünür':'Masa sohbeti · herkese açık'}</small><div class="chat-list" id="chatList">${room.chat.length?room.chat.map(chatMessage).join(''):'<p class="muted">İlk mesajı sen yaz.</p>'}</div><form id="chatForm" class="row"><input id="chatInput" maxlength="${target?Math.max(1,498-target.name.length):500}" placeholder="Mesaj yaz…" value="${esc(draft)}"><button class="primary">Gönder</button></form></section></div></aside></div>`;
+ }
+ function bindTableShell(){
+  const menu=$('gameMenuPanel'),extras=$('tableMenuExtras'),surface=$('tableSurface'),meta=surface.querySelector('.game-meta');
+  // Move existing controls so there is still exactly one instance and their original handlers work.
+- if(['classic','okey','batak','hoskin'].includes(room.type)){const settings=surface.querySelector('.turn-settings');if(settings)extras.append(settings);else extras.insertAdjacentHTML('beforeend',turnSettings(room.owner===room.me));}
++ {const settings=surface.querySelector('.turn-settings');if(settings)extras.append(settings);else extras.insertAdjacentHTML('beforeend',turnSettings(room.owner===room.me));}
+  if(meta){const effects=meta.querySelector('#gameSound');if(effects)extras.append(effects);const emoji=meta.querySelector('#reactionOpen');if(emoji)emoji.remove();const salon=meta.querySelector('#tavlaSalon');if(salon)salon.remove();if(meta.textContent.trim())extras.append(meta);else meta.remove()}
+  const voice=surface.querySelector('.voicepanel');if(voice)extras.prepend(voice);
+  const scorePanels=Array.from(surface.querySelectorAll(':scope > section.panel'));
+- if(scorePanels.length){const details=document.createElement('details');details.className='table-score';details.open=tableScoreOpen;const summary=document.createElement('summary');summary.textContent='Puan durumu';details.append(summary,...scorePanels);details.ontoggle=()=>{if(details.isConnected)tableScoreOpen=details.open};extras.append(details)}
++ // Scores belong to the individual profile. Retain explicit result/correction actions separately.
++ for(const panel of scorePanels){const adjust=panel.querySelector('#hoAdjust');if(adjust)extras.append(adjust);panel.remove()}
+  const rules=surface.querySelector('#rules');if(rules)extras.append(rules);
+  // The hand and sorting controls are one unit; the local profile sits under its edge.
+  const rack=surface.querySelector('.rack-frame'),sort=surface.querySelector('.rack-toolbar'),hand=surface.querySelector('.okey-hand');
+- if(rack&&sort)rack.append(sort);
++ if(rack&&sort){rack.append(sort);const opening=surface.querySelector('.okey-opening-actions');if(opening)rack.append(opening)}
+  const ownSeat=surface.querySelector('.okey-station-right .compact-own');
+- if(ownSeat&&hand){const edge=document.createElement('div');edge.className='table-own-edge';edge.append(ownSeat);hand.append(edge)}
++ if(ownSeat&&hand){const edge=document.createElement('div');edge.className='table-own-edge';edge.append(ownSeat);hand.prepend(edge)}
+  const piles=surface.querySelector('.okey-pile-board'),feltWrap=surface.querySelector('.okey-board:not(.okey-lobby) .felt-wrap');
+  if(piles&&feltWrap){
+   feltWrap.classList.add('table-perimeter');piles.classList.add('table-corner-piles');
+@@ -382,16 +383,16 @@ function bindTableShell(){
+  document.querySelectorAll('[data-table-emoji]').forEach(b=>b.onclick=async()=>{const target=tableTargetMember();if(await doAction('react',{emoji:b.dataset.tableEmoji,...(target?{target:target.id}:{})})){tablePanel=null;tableTarget=null;render()}});
+  bind('tableJokes',()=>reactionDialog(tableTarget));
+  bind('tableMusicBox',()=>{showMenu(false);musicBoxDialog()});bind('tableSharedMusic',()=>{showMenu(false);chooseMusicMode('table')});bind('tableSelfMusic',()=>{showMenu(false);chooseMusicMode('self')});updateTableMusicUI();bind('tablePersonalEffects',()=>{showMenu(false);personalEffectsDialog()});bind('tableMusicToggle',()=>{showMenu(false);toggleMusic()});bind('tableMusicControl',()=>{showMenu(false);$('musicMini').click()});bind('tableMusicVolume',()=>{showMenu(false);quickMusicVolume()});
+- bind('tablePeople',()=>{tableMenuOpen=false;tab='people';render()});bind('tableClub',()=>{showMenu(false);clubMenu()});bind('tableSalon',returnToSalon);
++ bind('tablePeople',()=>{tableMenuOpen=false;tab='people';render()});bind('tableClub',()=>{showMenu(false);clubMenu()});bind('tableSalon',returnToSalon);bind('tableBack',()=>returnToSalon());bind('tableHome',()=>returnToSalon());
+  syncMusicUi();
+ }
+ let hoScrollKey='',hoScrollOffsets={};
+ function hoRememberScroll(g){const key=room.id+':'+(g?.round??0);if(key!==hoScrollKey){hoScrollKey=key;hoScrollOffsets={};return}document.querySelectorAll('.ho-direct-hand [data-suit-group] .suit-cards').forEach(el=>hoScrollOffsets[el.closest('[data-suit-group]').dataset.suitGroup]=el.scrollLeft)}
+ function hoRestoreScroll(){document.querySelectorAll('.ho-direct-hand [data-suit-group] .suit-cards').forEach(el=>{el.scrollLeft=hoScrollOffsets[el.closest('[data-suit-group]').dataset.suitGroup]||0})}
+-function render(){if(!room)return;setSalonScreen(false);if(pileDrag?.ghost&&pileDrawKey(room,pileDrag.kind)===pileDrag.key){pileRenderPending=true;return}if(pileDrag){pileDrag.ghost?.remove();pileDrag.el.classList.remove('drag-origin');pileDrag=null;pileRenderPending=false}if(batakDrag&&tab==='table'&&batakCanSwipe(room.game,batakDrag.c)&&batakDrag.key===batakTapKey(room.game,batakDrag.c)){batakRenderPending=true;return}batakRenderPending=false;clearBatakDrag();if(room.type==='hoskin')hoRememberScroll(room.game);syncLandscapeLayout();syncGameMelody();document.body.classList.toggle('gaming',room.type!=='chat'&&tab==='table');let g=room.game, focus=document.activeElement,keepChat=focus?.id==='chatInput',draft=$('chatInput')?.value??'',scroll=$('chatList')?.scrollTop??0, oldChatHeight=$('chatList')?.scrollHeight??0;const key=g?room.id+'-'+g.round+'-'+g.actions+'-'+g.phase:room.id+'-lobby';if(lastAction!==key){selected=[];groups=[];lastOkeyTap=null;bgSelected=null;bgLastTap=null;if(bgDrag?.ghost)bgDrag.ghost.remove();bgDrag=null;lastAction=key;if(g?.type==='batak'&&dlg.open&&$('batakFan')&&g.soundEvents?.at(-1)?.automatic&&g.soundEvents.at(-1).seat===room.seat)closeDialog()}
++function render(){if(!room)return;setSalonScreen(false);if(pileDrag?.ghost&&pileDrawKey(room,pileDrag.kind)===pileDrag.key){pileRenderPending=true;return}if(pileDrag){pileDrag.ghost?.remove();pileDrag.el.classList.remove('drag-origin');pileDrag=null;pileRenderPending=false}if(batakDrag&&tab==='table'&&batakDrag.room===room.id){batakRenderPending=true;return}batakRenderPending=false;clearBatakDrag();if(room.type==='hoskin')hoRememberScroll(room.game);syncLandscapeLayout();syncGameMelody();document.body.classList.toggle('gaming',room.type!=='chat'&&tab==='table');let g=room.game, focus=document.activeElement,keepChat=focus?.id==='chatInput',draft=$('chatInput')?.value??'',scroll=$('chatList')?.scrollTop??0, oldChatHeight=$('chatList')?.scrollHeight??0;const key=g?room.id+'-'+g.round+'-'+g.actions+'-'+g.phase:room.id+'-lobby';if(lastAction!==key){selected=[];groups=[];lastOkeyTap=null;bgSelected=null;bgLastTap=null;if(bgDrag?.ghost)bgDrag.ghost.remove();bgDrag=null;lastAction=key;if(g?.type==='batak'&&dlg.open&&$('batakFan')&&g.soundEvents?.at(-1)?.automatic&&g.soundEvents.at(-1).seat===room.seat)closeDialog()}
+ const isChat=room.type==='chat',isTable=!isChat&&tab==='table';document.body.classList.toggle('chat-room-active',isChat);if(tableUiRoom!==room.id){tableMenuOpen=false;tableGamesOpen=false;tablePanel=null;tableTarget=null;tableScoreOpen=false;tableMenuScroll=0;tableUiRoom=room.id}app.innerHTML=isTable?tableShell(draft):`<div class="room-top row"><div class="grow"><h1>${esc(room.name)}</h1>${isChat?'<div class="muted">'+room.members.filter(m=>m.online).length+' kişi sohbette</div>':''}${!connected?'<div class="connection">◌ Bağlantı aranıyor…</div>':''}</div><button id="invite" class="primary">Davet et</button></div>${isChat?chatRoomView(draft):tab==='table'?tableView():tab==='people'?peopleView():chatView(draft)}`;
+ let nav=document.querySelector('nav.bottom');if(isChat){nav?.remove()}else{if(!nav){nav=document.createElement('nav');nav.className='bottom';document.body.append(nav)}nav.hidden=isTable;const navKey='game:'+tab;if(nav.dataset.layoutKey!==navKey){nav.dataset.layoutKey=navKey;nav.innerHTML=[['table','♣','Masa'],['people','♟','Katılımcılar'],['chat','☏','Sohbet'],['salon','▦','Salon']].map(([id,icon,label])=>`<button data-tab="${id}" class="${tab===id?'active':''}"><span>${icon}</span>${label}</button>`).join('');nav.querySelectorAll('button').forEach(b=>b.onclick=()=>{if(b.dataset.tab==='salon'){returnToSalon();return}tab=b.dataset.tab;render()});}}
+-if(isTable)bindTableShell();if(room.type==='hoskin')hoRestoreScroll();$('invite').onclick=inviteDialog;bindRoom();bindSeatReactions();applySceneMotion(room,tab);hoScheduleCollection();hoMaybeExchangeDialog();openBatakFanBindings();if(dlg.open&&$('batakFan'))openBatakSuit(+$('batakFan').dataset.fanSuit);updateClocks();if(keepChat&&$('chatInput')&&!$('tableChatContent')?.hidden){$('chatInput').focus();$('chatInput').setSelectionRange(draft.length,draft.length)}if($('chatList'))$('chatList').scrollTop=oldChatHeight-scroll<150?$('chatList').scrollHeight:scroll;
++if(isTable)bindTableShell();if(room.type==='hoskin')hoRestoreScroll();$('invite').onclick=room.type==='chat'?inviteDialog:tableFriendsDialog;bindRoom();bindSeatReactions();applySceneMotion(room,tab);hoScheduleCollection();hoMaybeExchangeDialog();openBatakFanBindings();if(dlg.open&&$('batakFan'))openBatakSuit(+$('batakFan').dataset.fanSuit);updateClocks();if(keepChat&&$('chatInput')&&!$('tableChatContent')?.hidden){$('chatInput').focus();$('chatInput').setSelectionRange(draft.length,draft.length)}if($('chatList'))$('chatList').scrollTop=oldChatHeight-scroll<150?$('chatList').scrollHeight:scroll;
+ }
+ function faceMarkup(rank,suit){
+  const royal=['K','Q','J','JOKER'].includes(rank);
+@@ -457,7 +458,7 @@ function rememberRack(){rackUndo={room:room.id,round:room.game.round,hand:[...ro
+ function undoRack(){const g=room.game;if(g.turn===room.seat&&g.fromDiscard)return play({kind:'return'});if(groups.length||selected.length){groups=[];selected=[];render();return}if(rackUndo&&rackUndo.room===room.id&&rackUndo.round===g.round&&rackUndo.hand===[...g.hand].sort((a,b)=>a-b).join(',')){manualRack=rackUndo.slots;manualRackKey=room.id+':'+g.round+':'+g.type;rackMode=rackUndo.mode;localStorage.setItem('kahve.rackMode',rackMode);rackUndo=null;render();}else toast('Geri alınacak dizme işlemi yok.');}
+ function rackSortBar(g){
+  const plan=rackPlan(g),active=activeRackMode(g);
+- return '<div class="rack-toolbar"><div class="rack-sort" aria-label="Otomatik taş dizme">'+rackOptions(g).map(([mode,label])=>'<button type="button" class="secondary '+(active===mode?'sort-active':'')+'" data-rack-mode="'+mode+'" aria-pressed="'+(active===mode)+'">'+label+'</button>').join('')+'<button type="button" class="secondary" id="undoRack">Geri al</button>'+'</div><span class="rack-total">'+(g.type==='classic'&&active!=='pairs'?plan.count+' taş dizildi':active==='pairs'?plan.groups.length+' çift':'Seri toplamı: '+plan.value)+'</span></div>';
++ return '<div class="rack-toolbar"><div class="rack-sort" aria-label="Otomatik taş dizme">'+rackOptions(g).map(([mode,label])=>'<button type="button" class="secondary '+(active===mode?'sort-active':'')+'" data-rack-mode="'+mode+'" aria-pressed="'+(active===mode)+'">'+label+'</button>').join('')+'<button type="button" class="secondary" id="undoRack">Geri al</button>'+'</div>'+(g.type==='okey'?'<span class="rack-total">'+(active==='pairs'?plan.groups.length+' çift':'Seri toplamı: '+plan.value)+'</span>':'')+'</div>';
+ }
+ function pileFace(c,g,showWorkable=true){
+  if(c===undefined||c===null)return '<span class="pile-empty">—</span>';
+@@ -482,16 +483,15 @@ function okeyPiles(g,me){
+   return '<div class="okey-station okey-station-'+place+'">'+nameplate+pile+'</div>';
+  };
+  const leftLabel='Soldan al';
+- const stock='<button type="button" class="pile-control stock-pile" data-pile="stock" '+(!draw?'disabled':'')+' aria-label="Kapalı taştan çift dokunarak çek"><span class="pile-stack closed-stack"><span class="tile-back"><img src="/icon-192.png" alt=""></span></span><b>Ortadan çek</b><small>'+g.stockCount+' taş</small></button>';
++ const stock='<button type="button" class="pile-control stock-pile" data-pile="stock" '+(!draw?'disabled':'')+' aria-label="Kapalı taştan çift dokunarak çek, '+g.stockCount+' taş kaldı"><span class="pile-stack closed-stack"><span class="tile-back"><b class="stock-number">'+g.stockCount+'</b></span></span></button>';
+  return '<div class="okey-pile-board'+(classic?' classic-corner-piles':'')+'" aria-label="Dört oyuncunun attığı son taşlar">'+
+- station(across,'across','Karşı')+station(prev,'left',me===null?'Soldaki':leftLabel,me===null?null:'left',draw&&left!==undefined&&left!==null)+'<div class="okey-center-stock">'+stock+'<div class="indicator-line"><span>Gösterge</span>'+pileFace(g.indicator,g)+'</div></div>'+station(next,'next','Sağdaki')+station(base,'right',me===null?'Alt koltuk':'Taş at',me===null?null:'discard',canDiscard)+
++ station(across,'across','Karşı')+station(prev,'left',me===null?'Soldaki':leftLabel,me===null?null:'left',draw&&left!==undefined&&left!==null)+'<div class="okey-center-stock">'+stock+'<div class="indicator-line" aria-label="Gösterge taşı">'+pileFace(g.indicator,g)+'</div></div>'+station(next,'next','Sağdaki')+station(base,'right',me===null?'Alt koltuk':'Taş at',me===null?null:'discard',canDiscard)+
+  '</div>';
+ }
+ // Four persistent table zones show every group, not just the last few played.
+ function okeyMeldBoard(g,me){
+  const base=me??0,order=[(base+2)%4,(base+1)%4,(base+3)%4,base],your=g.phase==='play'&&g.turn===me&&g.step==='discard'&&g.opened[me];
+- const max=Math.max(0,...(g.openingValues||[]).filter(Number.isFinite));
+- return '<section class="okey-open-table" aria-label="Dört oyuncunun açtığı taşlar"><div class="okey-open-heading"><strong>'+ (g.rules?.escalating?'KATLAMALI 101':'101 OKEY')+'</strong><span>'+(g.rules?.escalating?'En yüksek açılış: '+(max||'—'):'Açma sınırı: 101')+'</span></div><div class="okey-four-zones">'+order.map(i=>{
++ return '<section class="okey-open-table" aria-label="Dört oyuncunun açtığı taşlar"><div class="okey-four-zones">'+order.map(i=>{
+   const open=g.opened[i],value=g.openingValues?.[i],penalty=g.discardPenalties?.[i]||0;
+   const rows=g.melds.map((m,index)=>({...m,index})).filter(m=>m.seat===i);
+   const content=rows.map(m=>{
+@@ -584,7 +584,7 @@ function compactSeatMarkup(room,g,index,own=false){
+  const m=room.seats?.[index],turn=!!g&&!['done','prebid'].includes(g.phase)&&g.turn===index;
+  const name=m?.name||'Boş';
+  const nudged=(room.reactions||[]).some(r=>r.target===m?.id&&r.kind==='nudge');
+- return '<div class="compact-seat '+(own?'compact-own ':'')+(turn?'compact-turn ':'')+(batakTrickWinner(g)===index?'trick-winner ':'')+(nudged?'nudged-seat':'')+'" data-scene-seat="'+index+'" aria-label="'+esc(name+(turn?' · Sıra burada':''))+'"><b class="seat-name" title="'+esc(name)+'"'+seatReactionAttrs(room,m)+'>'+esc(seatInitials(m?.name))+'</b>'+(g?.type==='batak'?batakSeatBadge(room,g,index):'')+(turn?'<span class="compact-turn-label">'+(own?'SIRA SENDE':'SIRADA')+'</span>':'')+(g?'<span class="seat-times" data-seat-clock="'+index+'"></span>':'')+(room.rules?.teams?'<span class="team-badge team-'+index%2+'">T'+(index%2+1)+'</span>':'')+'<small class="seat-score">'+(room.scores?.[index]??(room.type==='classic'?32:0))+'</small>'+(Number.isFinite(m?.gp)?'<small class="seat-gp">GP '+m.gp.toLocaleString('tr-TR')+'</small>':'')+(g&&g.type!=='batak'&&Number.isInteger(g.counts?.[index])?'<span class="compact-count">'+g.counts[index]+'</span>':'')+(g?.type==='batak'?'':batakSeatBadge(room,g,index))+(g?.type==='hoskin'&&['prebid','start-confirm'].includes(g.phase)?'<span class="ho-ready-status '+((g.phase==='prebid'?g.calcReady:g.startReady)?.[index]?'is-ready':'')+'">'+((g.phase==='prebid'?g.calcReady:g.startReady)?.[index]?'✓ HAZIR':'BEKLİYOR')+'</span>':'')+'</div>';
++ return '<div class="compact-seat '+(own?'compact-own ':'')+(turn?'compact-turn ':'')+(batakTrickWinner(g)===index?'trick-winner ':'')+(nudged?'nudged-seat':'')+'" data-scene-seat="'+index+'" aria-label="'+esc(name+(turn?' · Sıra burada':''))+'"><b class="seat-name" title="'+esc(name)+'"'+seatReactionAttrs(room,m)+'>'+esc(seatInitials(m?.name))+'</b>'+(g?.type==='batak'?batakSeatBadge(room,g,index):'')+(turn?'<span class="compact-turn-label">'+(own?'SIRA SENDE':'SIRADA')+'</span>':'')+(g?'<span class="seat-times" data-seat-clock="'+index+'"></span>':'')+(room.rules?.teams?'<span class="team-badge team-'+index%2+'">T'+(index%2+1)+'</span>':'')+(g?.type==='hoskin'&&['prebid','start-confirm'].includes(g.phase)?'<span class="ho-ready-status '+((g.phase==='prebid'?g.calcReady:g.startReady)?.[index]?'is-ready':'')+'">'+((g.phase==='prebid'?g.calcReady:g.startReady)?.[index]?'✓ HAZIR':'BEKLİYOR')+'</span>':'')+'</div>';
+ }
+ // Two initials use Turkish uppercase and first/last names. Numbered robots stay distinct.
+ function seatInitials(name){
+@@ -593,7 +593,7 @@ function seatInitials(name){
+  const parts=words.length>1?[words[0],words.at(-1)]:[words[0]];
+  return parts.map(word=>/^\p{N}+$/u.test(word)?word.slice(0,2):Array.from(word)[0].toLocaleUpperCase('tr-TR')+'.').join('');
+ }
+-function seatReactionAttrs(r,m){return r.seat!==null&&m?.id&&m.online&&m.id!==r.me?' data-seat-reaction="'+esc(m.id)+'" role="button" tabindex="0" aria-label="'+esc(m.name+' için emoji veya mesaj gönder')+'"':''}
++function seatReactionAttrs(r,m){return m?.id?' data-seat-reaction="'+esc(m.id)+'" role="button" tabindex="0" aria-label="'+esc(m.name+' profilini görüntüle')+'"':''}
+ function batakTrickWinner(g){
+  if(g?.type!=='batak'||g.trick?.length||g.lastTrick?.length!==4)return null;
+  if(Number.isInteger(g.lastTrickWinner))return g.lastTrickWinner;
+@@ -615,12 +615,12 @@ function batakSeatBadge(room,g,index){
+  const n=g.won?.[index];if(!Number.isInteger(n))return '';
+  const bidder=g.bidder,team=room.rules?.teams===true;
+  const failed=done&&Number.isInteger(bidder)&&(g.type==='hoskin'?index===bidder&&g.delta?.[index]<0:team?index%2===bidder%2&&g.won[bidder]+g.won[(bidder+2)%4]<g.bid:index===bidder&&n<g.bid);
+- return '<span class="batak-el-count">'+n+' el</span>'+(failed?'<strong class="batak-sunk">BATTI</strong>':done&&g.type==='hoskin'&&index===bidder?'<strong class="ho-saved">KURTARDI</strong>':'');
++ return (failed?'<strong class="batak-sunk">BATTI</strong>':done&&g.type==='hoskin'&&index===bidder?'<strong class="ho-saved">KURTARDI</strong>':'');
+ }
+ function batakWonPile(g,index){
+  const n=g?.type==='batak'?g.won?.[index]||0:0;
+  if(!n)return '';
+- return '<div class="batak-won-pile" data-batak-pile-seat="'+index+'" aria-label="'+n+' el toplandı"><span class="batak-pile-stack" aria-hidden="true">'+Array.from({length:n*4},(_,i)=>'<i class="batak-pile-card" style="--pile-offset:'+i+'"></i>').join('')+'</span></div>';
++ return '<div class="batak-won-pile" data-batak-pile-seat="'+index+'" aria-label="'+n+' el toplandı"><span class="batak-pile-stack" aria-hidden="true">'+Array.from({length:n*4},(_,i)=>'<i class="batak-pile-card" style="--pile-offset:'+i+'"></i>').join('')+'</span><strong class="batak-pile-count">'+n+' EL</strong></div>';
+ }
+ function batakTrickMarkup(g,seats){
+  const winner=batakTrickWinner(g),cards=g.trick||[];
+@@ -651,7 +651,7 @@ function hoSeatPanel(room,g,index,own=false){
+  const p=hoLivePoints(g,index),done=g.phase==='done',points=done?(g.delta?.[index]??p.earned):p.total;
+  const m=room.seats[index],name=m?.name||'Boş',turn=!done&&g.turn===index;
+  const layers=Array.from({length:Math.min(8,p.won*room.seats.length)},()=>'<i class="ho-pile-card" aria-hidden="true"></i>').join('');
+- const profile='<div class="ho-simple-profile '+(turn?'ho-active-seat ':'')+hoFlashState(g,index)+'" data-scene-seat="'+index+'" aria-label="'+esc(name+(turn?' · Sıra burada':''))+'"><b class="seat-name" title="'+esc(name)+'"'+seatReactionAttrs(room,m)+'>'+esc(seatInitials(m?.name))+'</b>'+(Number.isFinite(m?.gp)?'<small class="seat-gp">GP '+formatGP(m.gp)+'</small>':'')+'</div>';
++ const profile='<div class="ho-simple-profile '+(turn?'ho-active-seat ':'')+hoFlashState(g,index)+'" data-scene-seat="'+index+'" aria-label="'+esc(name+(turn?' · Sıra burada':''))+'"><b class="seat-name" title="'+esc(name)+'"'+seatReactionAttrs(room,m)+'>'+esc(seatInitials(m?.name))+'</b>'+'</div>';
+  return '<div class="ho-seat-panel ho-simple-seat '+(own?'ho-own-panel':'')+'">'+profile+'<div class="ho-won-pile ho-score-pile '+(p.won?'has-cards':'')+(points<0?' ho-negative':'')+'" data-ho-pile-seat="'+index+'" aria-label="'+esc(name)+' · '+points+' puan"><span class="ho-pile-stack" aria-hidden="true">'+layers+'</span><strong class="ho-pile-points">'+points+'</strong></div></div>';
+ }
+ function hoTrickNote(g,seats){return '';}
+@@ -707,7 +707,7 @@ function landscapeSeats(room,g){
+  const own=room.seat,base=own??0,order=['classic','okey','batak'].includes(g?.type||room.type)?[3,2,1]:[1,2,3],others=own===null?[0,...order]:order.map(i=>(base+i)%4);
+  if(['batak','okey','classic'].includes(g?.type||room.type)){
+   const batak=(g?.type||room.type)==='batak';
+-  const place=(offset,position)=>'<div class="'+(batak?'batak':'okey')+'-seat-'+position+'">'+compactSeatMarkup(room,g,(base+offset)%4,own!==null&&offset===0)+(batak?batakWonPile(g,(base+offset)%4):'')+(batak&&position==='left'&&g?batakTrumpMarkup(g):'')+'</div>';
++  const place=(offset,position)=>'<div class="'+(batak?'batak':'okey')+'-seat-'+position+'">'+compactSeatMarkup(room,g,(base+offset)%4,own!==null&&offset===0)+(batak?batakWonPile(g,(base+offset)%4):'')+(batak&&position==='left'&&g&&g.phase!=='done'?batakTrumpMarkup(g):'')+'</div>';
+   return {top:'<div class="landscape-opponents">'+place(3,'left')+place(2,'across')+place(1,'right')+'</div>',bottom:'<div class="landscape-self">'+place(0,'bottom')+'</div>'};
+  }
+  return {top:'<div class="landscape-opponents">'+others.map(i=>compactSeatMarkup(room,g,i)).join('')+'</div>',bottom:own===null?'':'<div class="landscape-self">'+compactSeatMarkup(room,g,own,true)+'</div>'};
+@@ -735,6 +735,13 @@ function tavlaDicePosition(g,i){
+  const seed=(seq*37+(g?.round||0)*13+i*29)%101;
+  return {x:(i===0?19:62)+seed%19,y:34+(seed*11)%33,angle:(seed%25)-12};
+ }
++function startTableControls(own,g){
++ const label=g?.matchWinner!==undefined?'YENİ OYUN BAŞLAT':g?'YENİ EL BAŞLAT':'BAŞLA';
++ const disabled=own?'':' disabled';
++ if(g?.type==='batak'&&g.phase==='done')return '<div class="table-start-controls"><button class="primary wide" id="start"'+disabled+'>'+label+'</button></div>';
++ return '<div class="table-start-controls"><button class="primary wide" id="start"'+disabled+'>'+label+'</button><button class="secondary wide" id="startInvite"'+disabled+'>DAVET ET</button>'+
++ (own?'<label class="check-line robot-fill-choice"><input id="autoBots" type="checkbox" '+(botPreference?'checked':'')+'> Boş koltukları robotla tamamla</label>':'<small class="muted">Masa sahibi oyunu başlatır.</small>')+'</div>';
++}
+ function tavlaView(){
+  const g=room.game,me=room.seat,base=me??0,other=1-base,own=room.owner===room.me,your=!!g&&g.turn===me&&g.phase==='play';
+  const top=Array.from({length:12},(_,i)=>base===0?12+i:11-i);
+@@ -748,8 +755,8 @@ function tavlaView(){
+  const dice=g?.dice||[];const showDice=dice.map((n,i)=>{const pos=tavlaDicePosition(g,i);return '<span class="tavla-die die-'+n+' die-x-'+pos.x+' die-y-'+pos.y+' die-angle-'+(pos.angle+12)+'" data-die-value="'+n+'" data-die-angle="'+pos.angle+'" aria-label="Zar '+n+'">'+Array.from({length:9},(_,i)=>'<i class="pip pip-'+i+'"></i>').join('')+'</span>'}).join('');
+  const trough=(p)=>'<button type="button" class="tavla-trough '+(p===me?'my-trough':'opponent-trough')+'" '+(p===me?'data-bg-off':'disabled')+' aria-label="'+(p===me?'Pullarını topla':'Rakibin topladığı pullar')+'"><span class="tavla-trough-stack">'+pieces((p===0?1:-1)*(g?.off?.[p]||0))+'</span><b>'+(g?.off?.[p]||0)+'/15</b></button>';
+  const finished=g?.phase==='done',canMove=your&&g.step==='move',canRoll=your&&['roll','opening'].includes(g.step);
+- let actions=(!g||finished)?'<div class="game-actions">'+(finished?resultBanner(g,me):'')+'<button id="start" class="primary wide tavla-start" '+(!own?'disabled':'')+'>'+(finished?'Yeni el başlat':'Tavla oyna')+'</button><label class="check-line"><input id="autoBots" type="checkbox" '+(botPreference?'checked':'')+' '+(!own?'disabled':'')+'> Rakip yoksa robotla oyna</label>'+turnSettings(own)+(typeof pointsSettings==='function'?pointsSettings():'')+'</div>':me===null?'<p class="notice">Seyirci olarak izliyorsun.</p>':'<div class="tavla-actions"><button class="primary" id="bgRoll" '+(!canRoll?'disabled':'')+'>🎲 Zar at</button><button class="secondary" id="bgUndo" '+(!g.canUndo?'disabled':'')+'>↶ Geri al</button>'+(g.confirmTurn?'<button class="primary bg-confirm" id="bgConfirm" '+(your&&(g.step==='confirm'||canMove&&!moves.length)?'':'disabled')+'>✓ HAMLEYİ BİTİR</button>':canMove&&!moves.length?'<button class="primary" id="bgPass">Hamle yok · Pas</button>':'')+'<button type="button" id="bgOff" class="secondary '+(targets.some(m=>m.to===24)?'bg-target':'')+'" '+(!targets.some(m=>m.to===24)?'disabled':'')+'>Pul topla · '+(g.off[me]||0)+'/15</button><span class="tavla-action-note" aria-live="polite">'+(canRoll?(g.step==='opening'?'Açılış zarı için dokun.':'Sıra sende, zar at.'):canMove?(moves.length?(g.preferSmallFrom!==null&&g.preferSmallFrom!==undefined?'Geri alındı. Pula dokun: uygunsa küçük zar; toplarken çift dokun.':moves.some(m=>m.to===24)?'Toplamak için pula çift dokun; ilerlemek için tek dokun.':'İlerlemek için pula tek dokun veya sürükle.'):'Hamle yok, ✓ ile bitir.'):your&&g.step==='confirm'?'Hamleni ✓ ile onayla.':'Rakibin hamlesi bekleniyor.')+'</span></div>';
+- return '<div class="game-meta"><button id="tavlaSalon" class="secondary tavla-salon">‹ Salona dön</button><button id="gameSound" class="subtle">🔊 Ses ayarları</button><button id="reactionOpen" class="subtle">☺ Emoji</button></div><div class="reaction-strip">'+(room.reactions||[]).filter(r=>r.kind!=='patakla'||jokeVisuals).map(reactionChip).join('')+'</div><div class="tavla-game"><div class="tavla-profile tavla-opponent-profile">'+compactSeatMarkup(room,g,other)+'<span class="tavla-score">Puan '+(room.scores[other]||0)+' · Toplanan '+(g?.off[other]||0)+'/15</span></div><div class="tavla-table-layout"><div class="tavla-board" aria-label="Tavla tahtası">'+half(top.slice(0,6),'tavla-top')+bar(other)+half(top.slice(6),'tavla-top')+'<div class="tavla-dice-tray '+(g?.soundEvents?.at(-1)?.kind==='roll'?'rolled':'')+'">'+(showDice||'<span class="tavla-dice-ready">Zar bekleniyor</span>')+'<span class="tavla-remaining">'+(g?.step==='move'?'Kalan: '+(g.remaining.join(' · ')||'—'):'')+'</span></div>'+half(bottom.slice(0,6),'tavla-bottom')+bar(base)+half(bottom.slice(6),'tavla-bottom')+'</div><div class="tavla-trough-panel">'+trough(other)+trough(base)+'</div></div><div class="tavla-profile tavla-own-profile">'+compactSeatMarkup(room,g,base,me!==null)+'<span class="tavla-score">Puan '+(room.scores[base]||0)+' · Toplanan '+(g?.off[base]||0)+'/15</span></div>'+actions+'</div>'+voicePanel()+'<button class="subtle wide" id="rules">Oyun kuralları</button>';
++ let actions=(!g||finished)?'<div class="game-actions">'+(finished?resultBanner(g,me):'')+startTableControls(own,g)+'</div>':me===null?'<p class="notice">Seyirci olarak izliyorsun.</p>':'<div class="tavla-actions"><button class="primary" id="bgRoll" '+(!canRoll?'disabled':'')+'>🎲 Zar at</button><button class="secondary" id="bgUndo" '+(!g.canUndo?'disabled':'')+'>↶ Geri al</button>'+(g.confirmTurn?'<button class="primary bg-confirm" id="bgConfirm" '+(your&&(g.step==='confirm'||canMove&&!moves.length)?'':'disabled')+'>✓ HAMLEYİ BİTİR</button>':canMove&&!moves.length?'<button class="primary" id="bgPass">Hamle yok · Pas</button>':'')+'<button type="button" id="bgOff" class="secondary '+(targets.some(m=>m.to===24)?'bg-target':'')+'" '+(!targets.some(m=>m.to===24)?'disabled':'')+'>Pul topla · '+(g.off[me]||0)+'/15</button><span class="tavla-action-note" aria-live="polite">'+(canRoll?(g.step==='opening'?'Açılış zarı için dokun.':'Sıra sende, zar at.'):canMove?(moves.length?(g.preferSmallFrom!==null&&g.preferSmallFrom!==undefined?'Geri alındı. Pula dokun: uygunsa küçük zar; toplarken çift dokun.':moves.some(m=>m.to===24)?'Toplamak için pula çift dokun; ilerlemek için tek dokun.':'İlerlemek için pula tek dokun veya sürükle.'):'Hamle yok, ✓ ile bitir.'):your&&g.step==='confirm'?'Hamleni ✓ ile onayla.':'Rakibin hamlesi bekleniyor.')+'</span></div>';
++ return '<div class="game-meta"><button id="tavlaSalon" class="secondary tavla-salon">‹ Salona dön</button><button id="gameSound" class="subtle">🔊 Ses ayarları</button><button id="reactionOpen" class="subtle">☺ Emoji</button></div><div class="reaction-strip">'+(room.reactions||[]).filter(r=>r.kind!=='patakla'||jokeVisuals).map(reactionChip).join('')+'</div><div class="tavla-game"><div class="tavla-profile tavla-opponent-profile">'+compactSeatMarkup(room,g,other)+'</div><div class="tavla-table-layout"><div class="tavla-board" aria-label="Tavla tahtası">'+half(top.slice(0,6),'tavla-top')+bar(other)+half(top.slice(6),'tavla-top')+'<div class="tavla-dice-tray '+(g?.soundEvents?.at(-1)?.kind==='roll'?'rolled':'')+'">'+'<span class="tavla-brand">✦ KAHVE ZAMANI ✦</span>'+(showDice||'')+'<span class="tavla-remaining">'+(g?.step==='move'?'Kalan: '+(g.remaining.join(' · ')||'—'):'')+'</span></div>'+half(bottom.slice(0,6),'tavla-bottom')+bar(base)+half(bottom.slice(6),'tavla-bottom')+'</div><div class="tavla-trough-panel">'+trough(other)+trough(base)+'</div></div><div class="tavla-profile tavla-own-profile">'+compactSeatMarkup(room,g,base,me!==null)+'</div>'+actions+'</div>'+voicePanel()+'<button class="subtle wide" id="rules">Oyun kuralları</button>';
+ }
+ function bgCurrentMoves(){const g=room?.game;return g?.phase==='play'&&g.turn===room.seat&&g.step==='move'&&!busy?(g.legal||[]):[]}
+ function bgTarget(from,to){return bgCurrentMoves().filter(m=>m.from===from&&m.to===to).sort((a,b)=>b.die-a.die)[0]}
+@@ -809,18 +816,18 @@ function bindTavla(){
+  document.querySelectorAll('[data-bg-point]').forEach(b=>bgBindPoint(b,+b.dataset.bgPoint));document.querySelectorAll('[data-bg-bar]').forEach(b=>bgBindPoint(b,-1));
+  document.querySelectorAll('[data-bg-off]').forEach(b=>b.onclick=()=>bgTapPoint(24));bind('bgOff',()=>bgTapPoint(24));
+ }
+-function resultBanner(g,me){if(!g||g.phase!=='done'||me===null)return '';const result=tableResult(g,me,room.rules);return '<div role="status" class="game-result result-reveal '+result+'"><strong>'+(result==='win'?'🏆 BRAVO, KAZANDIN':result==='draw'?'BERABERE':'KAYBETTİN')+'</strong><span>'+esc(g.notice)+'</span>'+(g.gpDelta?.[me]?' <b class="gp-change">GP '+(g.gpDelta[me]>0?'+':'')+g.gpDelta[me]+'</b>':'')+'</div>'+personalEndButtons()}
+-function tableView(){if(room.type==='tavla')return tavlaView();let g=room.game,me=room.seat,own=room.owner===room.me,seat0=me??0;let center='';if(g?.type==='batak'){center='<div class="batak-round-info">El '+g.round+'/'+(g.matchHands??room.batakHands??9)+' · İhale '+(g.bid||'–')+'</div>'+batakLeadMarkup(g)+batakTrickMarkup(g,room.seats)}else if(g?.type==='hoskin'){
++function resultBanner(g,me){if(!g||g.phase!=='done'||me===null)return '';const result=tableResult(g,me,room.rules);return '<div role="status" class="game-result result-reveal '+result+'"><strong>'+(result==='win'?'🏆 BRAVO, KAZANDIN':result==='draw'?'BERABERE':'KAYBETTİN')+'</strong>'+(g.type==='batak'?'':'<span>'+esc(g.notice)+'</span>'+(g.gpDelta?.[me]?' <b class="gp-change">GP '+(g.gpDelta[me]>0?'+':'')+g.gpDelta[me]+'</b>':''))+'</div>'+(g.type==='batak'?'':personalEndButtons())}
++function tableView(){if(room.type==='tavla')return tavlaView();let g=room.game,me=room.seat,own=room.owner===room.me,seat0=me??0;let center='';if(g?.type==='batak'&&g.phase!=='done'){center='<div class="batak-round-info">El '+g.round+'/'+(g.matchHands??room.batakHands??9)+' · İhale '+(g.bid||'–')+'</div>'+batakLeadMarkup(g)+batakTrickMarkup(g,room.seats)}else if(g?.type==='hoskin'){
+  if(['play','done'].includes(g.phase))center='<div class="ho-center-contract"><strong id="hoLeadSuit">'+hoLeadText(g)+'</strong><b>İHALE '+g.bid+'</b></div>'+hoTrickMarkup(g,room.seats);
+- else center=`<div class="round">El ${g.round} · İhale ${g.bid||g.rules.minBid}</div>${Number.isInteger(g.trump)?'<strong class="ho-trump-light">✦ KOZ '+['MAÇA','KUPA','KARO','SİNEK'][g.trump]+' ✦</strong>':''}${hoBurialCenter(g,me)}${g.phase==='prebid'?'<strong class="ho-calc-table-status">'+g.calcReady.filter(Boolean).length+' / '+g.calcReady.length+' HAZIR · İhale bekliyor</strong>':hoTrickMarkup(g,room.seats)}`;
++ else center=`${Number.isInteger(g.trump)?'<strong class="ho-trump-light">✦ KOZ '+['MAÇA','KUPA','KARO','SİNEK'][g.trump]+' ✦</strong>':''}${hoBurialCenter(g,me)}${g.phase==='prebid'?'':hoTrickMarkup(g,room.seats)}`;
+  if(g.phase==='bid'&&me!==null&&g.turn===me)center+=hoBidMarkup(g);
+ }
+-else if(g){center=(g.type==='okey'?'<div class="batak-round-info">Oyun '+g.round+'/'+(g.matchHands??room.okeyHands??9)+'</div>':'')+okeyPiles(g,me)+(g.type==='okey'?okeyMeldBoard(g,me):'');}
++else if(isOkeyGame(g)){center=okeyPiles(g,me)+(g.type==='okey'?okeyMeldBoard(g,me):'');}
+ 
+-const compact=isOkeyGame(g)?{top:'',bottom:''}:landscapeSeats(room,g);const activeTurn=g&&g.phase!=='done';const mineTurn=activeTurn&&me!==null&&g.turn===me;const seats=room.type==='hoskin'?'':Array.from({length:room.seats.length},(_,pos)=>{let idx=(seat0+(['classic','okey','batak'].includes(g?.type||room.type)?[0,3,2,1][pos]:room.seats.length===3?[0,2,1][pos]:pos))%room.seats.length,m=room.seats[idx];return `<div class="seat pos${pos} ${me!==null&&idx===me?'my-seat':''} ${(room.reactions||[]).some(r=>r.target===m?.id&&r.kind==='nudge')?'nudged-seat':''} ${m?.online?'online':''} ${activeTurn&&g.turn===idx?'turn':''} ${batakTrickWinner(g)===idx?'trick-winner':''}" data-scene-seat="${idx}"><b class="seat-name" title="${esc(m?.name||'Boş')}"${seatReactionAttrs(room,m)}>${esc(seatInitials(m?.name))}</b>${activeTurn&&g.turn===idx?'<span class="turn-marker">▶ '+(idx===me?'SENDE':'SIRADA')+'</span>':''}${isOkeyGame(g)&&m&&idx!==me?'<span class="opponent-rack" aria-hidden="true"><img src="/icon-192.png" alt=""><em>KAHVE ZAMANI</em></span>':''}<small>${m?(m.voice?'🎙 ':'')+(m.id===room.owner?'Yönetici':m.bot?'Robot':m.online?'Oyuncu':'Çevrimdışı'):'Boş koltuk'}${room.rules?.teams?' · T'+(idx%2+1):''}${g&&g.type!=='batak'?' · '+g.counts[idx]:''}</small>${batakSeatBadge(room,g,idx)}<small class="seat-score">${room.scores[idx]??(room.type==='classic'?32:0)}</small>${Number.isFinite(m?.gp)?'<small class="seat-gp">GP '+formatGP(m.gp)+'</small>':''}</div>`}).join('');
+-let html=`<div class="game-meta">${room.rules?.teams?'<span>Eşli · 1&3 / 2&4</span>':''}<button id="gameSound" type="button" class="subtle" aria-label="Ses ve müzik ayarları">🔊 Ses ayarları</button><button id="reactionOpen" class="subtle">☺ Emoji</button></div><div class="reaction-strip" aria-live="polite">${(room.reactions||[]).filter(r=>r.kind!=='patakla'||jokeVisuals).map(reactionChip).join('')}</div><div class="game-board ${(g?.type||room.type)==='batak'?'batak-board card-table-board ':(g?.type||room.type)==='hoskin'?'hoskin-board card-table-board '+(g?.phase==='bury-select'&&me===g.bidder?'ho-exchanging ':''):''}${['okey','classic'].includes(g?.type||room.type)?'okey-board '+(!g?'okey-lobby':''):''}"><div class="felt-wrap ${g?.type==='hoskin'&&['play','done'].includes(g.phase)?'ho-perimeter-layout '+(room.seats.length===3?'ho-perimeter-three':'ho-perimeter-four'):''}">${compact.top}<div class="felt"><div class="felt-content"><div class="felt-brand">${esc(clubTitle.toLocaleUpperCase('tr-TR'))}</div>${!g?'<div class="felt-status">'+esc(statusText())+'</div>':''}${center}</div>${seats}</div>${compact.bottom}</div>`;
+-if(!g||g.phase==='done'){if(g?.type==='classic'&&g.winningHand)html+='<section class="panel stack"><h3>'+esc(room.seats[g.winner]?.name||'Oyuncu')+' · kazanan el</h3><div class="winning-hand">'+g.winningHand.map(c=>tile(c,g)).join('')+'</div></section>';html+=resultBanner(g,me)+`<div class="game-actions">${g?.phase==='done'?'<div class="notice">'+esc(g.notice)+' Puanlar güncellendi.</div>'+(g.type==='hoskin'&&g.matchWinner!==undefined?hoFinalRanking(g):''):''}${turnSettings(own)}${pointsSettings()}${['batak','okey'].includes(g?.type)?batakRanking(g):''}<label class="check-line"><input id="autoBots" type="checkbox" ${botPreference?'checked':''} ${!own?'disabled':''}> Eksik oyuncuları robotla tamamla</label><button class="primary wide" id="start" ${!own?'disabled':''}>${g?.matchWinner!==undefined?'Yeni oyun başlat':g?'Yeni el başlat':'Oyunu başlat'}</button>${g?.phase==='done'&&isOkeyGame(g)?'<button class="secondary wide" id="okeyLeaveTable">Masadan ayrıl</button>':''}</div>`}
+-else if(me!==null&&g.hand){html+=`<div class="panel stack player-hand ${isOkeyGame(g)?'okey-hand':''} ${mineTurn?'my-turn-hand':''}"><div class="row"><h3>${isOkeyGame(g)?'Istakan':'Elin'}</h3>${g.type==='classic'&&g.indicatorHolder===me&&g.actions<4?'<strong class="indicator-award">✦ GÖSTERGE VAR ✦</strong>':''}${g.type==='hoskin'&&g.phase==='play'?'':'<span class="muted">'+(g.type==='hoskin'&&g.phase==='bury-select'&&me===g.bidder?g.hand.length-hoExchangeTray(g).length:g.hand.length)+' '+(isOkeyGame(g)?'taş':'kart')+'</span>'}</div> ${g.type==='hoskin'?hoControls(g):g.type==='batak'?batakControls(g):okeyControls(g)}</div>`}
++const compact=isOkeyGame(g)?{top:'',bottom:''}:landscapeSeats(room,g);const activeTurn=g&&g.phase!=='done';const mineTurn=activeTurn&&me!==null&&g.turn===me;const seats=room.type==='hoskin'?'':Array.from({length:room.seats.length},(_,pos)=>{let idx=(seat0+(['classic','okey','batak'].includes(g?.type||room.type)?[0,3,2,1][pos]:room.seats.length===3?[0,2,1][pos]:pos))%room.seats.length,m=room.seats[idx];return `<div class="seat pos${pos} ${me!==null&&idx===me?'my-seat':''} ${(room.reactions||[]).some(r=>r.target===m?.id&&r.kind==='nudge')?'nudged-seat':''} ${m?.online?'online':''} ${activeTurn&&g.turn===idx?'turn':''} ${batakTrickWinner(g)===idx?'trick-winner':''}" data-scene-seat="${idx}"><b class="seat-name" title="${esc(m?.name||'Boş')}"${seatReactionAttrs(room,m)}>${esc(seatInitials(m?.name))}</b>${activeTurn&&g.turn===idx?'<span class="turn-marker">▶ '+(idx===me?'SENDE':'SIRADA')+'</span>':''}${isOkeyGame(g)&&m&&idx!==me?'<span class="opponent-rack" aria-hidden="true"><img src="/icon-192.png" alt=""><em>KAHVE ZAMANI</em></span>':''}<small>${m?(m.voice?'🎙 ':'')+(m.id===room.owner?'Yönetici':m.bot?'Robot':m.online?'Oyuncu':'Çevrimdışı'):'Boş koltuk'}${room.rules?.teams?' · T'+(idx%2+1):''}</small>${batakSeatBadge(room,g,idx)}</div>`}).join('');
++let html=`<div class="game-meta">${room.rules?.teams?'<span>Eşli · 1&3 / 2&4</span>':''}<button id="gameSound" type="button" class="subtle" aria-label="Ses ve müzik ayarları">🔊 Ses ayarları</button><button id="reactionOpen" class="subtle">☺ Emoji</button></div><div class="reaction-strip" aria-live="polite">${(room.reactions||[]).filter(r=>r.kind!=='patakla'||jokeVisuals).map(reactionChip).join('')}</div><div class="game-board ${(g?.type||room.type)==='batak'?'batak-board card-table-board ':(g?.type||room.type)==='hoskin'?'hoskin-board card-table-board '+(g?.phase==='bury-select'&&me===g.bidder?'ho-exchanging ':''):''}${['okey','classic'].includes(g?.type||room.type)?'okey-board '+(!g?'okey-lobby':''):''}"><div class="felt-wrap ${g?.type==='hoskin'&&['play','done'].includes(g.phase)?'ho-perimeter-layout '+(room.seats.length===3?'ho-perimeter-three':'ho-perimeter-four'):''}">${compact.top}<div class="felt"><div class="felt-content"><div class="felt-brand" aria-hidden="true">✦ KAHVE ZAMANI ✦</div>${!g?'<div class="felt-status">'+esc(statusText())+'</div>':''}${center}</div>${seats}</div>${compact.bottom}</div>`;
++if(!g||g.phase==='done'){if(g?.type==='classic'&&g.winningHand)html+='<section class="panel stack"><h3>'+esc(room.seats[g.winner]?.name||'Oyuncu')+' · kazanan el</h3><div class="winning-hand">'+g.winningHand.map(c=>tile(c,g)).join('')+'</div></section>';html+=resultBanner(g,me)+`<div class="game-actions">${g?.phase==='done'&&g.type==='hoskin'&&g.matchWinner!==undefined?hoFinalRanking(g):''}${room.type!=='tavla'&&!(g?.type==='batak'&&g.phase==='done')?pointsSettings():''}${startTableControls(own,g)}${g?.phase==='done'&&isOkeyGame(g)?'<button class="secondary wide" id="okeyLeaveTable">Masadan ayrıl</button>':''}</div>`}
++else if(me!==null&&g.hand){html+=`<div class="panel stack player-hand ${isOkeyGame(g)?'okey-hand':''} ${mineTurn?'my-turn-hand':''}">${g.type==='classic'&&g.indicatorHolder===me&&g.actions<4?'<strong class="indicator-award">✦ GÖSTERGE VAR ✦</strong>':''} ${g.type==='hoskin'?hoControls(g):g.type==='batak'?batakControls(g):okeyControls(g)}</div>`}
+ else html+='<div class="notice">Seyirci olarak izliyorsun. Boşalan koltuğa Katılımcılar bölümünden geçebilirsin.</div>';
+ html+='</div>';if(room.type==='hoskin')html+=hoScorePanel(g,own);html+=voicePanel();if(g?.type!=='batak'||g.phase==='done')html+=`<section class="panel"><h3>Puan durumu</h3><table class="stats"><thead><tr><th>Oyuncu</th><th>Bu el</th><th>Toplam</th><th>Hamle süresi</th></tr></thead><tbody>${room.seats.map((m,i)=>`<tr><td>${esc(m?.name||'Boş')}</td><td>${g?.type==='batak'?g.won[i]:g?.type==='hoskin'?(g.delta?.[i]??((g.meldPoints[i]??0)+g.cardPoints[i])):(g?.tableDelta?.[i]??g?.delta?.[i])??(g?.type==='okey'&&g.discardPenalties?.[i]?('+'+g.discardPenalties[i]+' ceza'):'—')}</td><td>${room.scores[i]}</td><td>${g?.turnMs?elapsed(g.turnMs[i]):'—'}</td></tr>`).join('')}</tbody></table></section>`;html+='<button class="subtle wide" id="rules">Oyun kuralları</button>';return html
+ }
+@@ -860,18 +867,18 @@ function cardHand(g){
+  const renderer=g.type==='hoskin'?hoCard:card;
+  const batak=g.type==='batak',fanGame=batak||g.type==='hoskin';let groups=sortedCardGroups(g,cardSortMode);
+  if(fanGame&&Number.isInteger(g.trump)){
+-  const prior=groups;groups=[...([0,1,3,2].filter(i=>i!==g.trump)),g.trump].map(suit=>prior.find(x=>x.suit===suit)||{suit,cards:[]});
++  const prior=groups;groups=[...([0,1,3,2].filter(i=>i!==g.trump)),g.trump].map(suit=>prior.find(x=>x.suit===suit)).filter(Boolean);
+  }
+  if(g.type==='hoskin'){
+   const ready=g.phase==='play'&&g.turn===room.seat&&Date.now()>=(g.trickRevealUntil||0),focus=hoFocusSuit(g);
+   if(focus==='free'){
+    const allowed=g.legal?.length?new Set(g.legal):new Set(g.hand);
+    const freeCards=groups.flatMap(group=>group.cards.filter(c=>allowed.has(c)));
+-   groups=[{suit:'free',cards:freeCards},...groups.map(group=>({...group,cards:group.cards.filter(c=>!allowed.has(c))})).filter(group=>group.cards.length)];
++   groups=[...(freeCards.length?[{suit:'free',cards:freeCards}]:[]),...groups.map(group=>({...group,cards:group.cards.filter(c=>!allowed.has(c))})).filter(group=>group.cards.length)];
+   }else if(focus!==null){
+    groups=groups.filter(group=>group.cards.length).sort((a,b)=>Number(b.suit===focus)-Number(a.suit===focus));
+   }
+-  return '<div class="hand ordered-hand batak-hand-grid ho-direct-hand'+(Number.isInteger(g.trump)?' has-trump':'')+(focus!==null?' ho-has-focus':'')+'" aria-label="Renklerine göre sıralı kâğıtların">'+groups.map(group=>{
++  return '<div class="hand ordered-hand batak-hand-grid ho-direct-hand suits-'+groups.length+(Number.isInteger(g.trump)?' has-trump':'')+(focus!==null?' ho-has-focus':'')+'" aria-label="Renklerine göre sıralı kâğıtların">'+groups.map(group=>{
+    const free=group.suit==='free',name=free?'Serbest':['♠ Maça','♥ Kupa','♦ Karo','♣ Sinek'][group.suit],koz=g.trump===group.suit,active=focus===group.suit;
+    const cards=group.cards.map(c=>renderer(c,true,!ready||!g.legal?.includes(c)).replace('data-card=','data-ho-play=').replace('data-ho-play=','data-ho-legal="'+(ready&&g.legal?.includes(c)?'true':'false')+'" data-ho-play=')).join('');
+    const title=active?'OYNANACAK KÂĞITLAR · '+name.toLocaleUpperCase('tr-TR'):name;
+@@ -881,7 +888,7 @@ function cardHand(g){
+  }
+  const focus=batakFocusSuit(g),legalSet=new Set(g.legal||[]);
+  const groupHtml=group=>'<div class="card-suit-group'+(batak?' batak-suit-group fan-size-'+group.cards.length+(focus===group.suit?' batak-focus-suit':''):g.type==='hoskin'?' hoskin-suit-group':'')+(g.trump===group.suit?' trump-group':'')+'" '+(fanGame&&group.cards.length?'data-suit-group="'+group.suit+'" role="button" tabindex="0" ':'')+'aria-label="'+['Maça','Kupa','Karo','Sinek'][group.suit]+'"><span class="suit-caption '+([1,2].includes(group.suit)?'red-suit':'')+'">'+['♠ Maça','♥ Kupa','♦ Karo','♣ Sinek'][group.suit]+(g.trump===group.suit?' · KOZ':'')+(focus===group.suit?' · OYNANACAK RENK':'')+' · '+group.cards.length+'</span><div class="suit-cards">'+group.cards.map(c=>renderer(c).replace('<button type="button"','<span'+(batak?' data-batak-card="'+c+'"'+(legalSet.size?' data-batak-legal="'+legalSet.has(c)+'"':''):'')).replace('</button>','</span>')).join('')+'</div></div>';
+- return '<div class="hand ordered-hand '+(fanGame?'batak-hand-grid'+(Number.isInteger(g.trump)?' has-trump':'')+(focus!==null?' batak-has-focus':''):'')+'" aria-label="Renklerine göre sıralı kâğıtların">'+groups.map(groupHtml).join('')+'</div>';
++ return '<div class="hand ordered-hand '+(fanGame?'batak-hand-grid suits-'+groups.length+(Number.isInteger(g.trump)?' has-trump':'')+(focus!==null?' batak-has-focus':''):'')+'" aria-label="Renklerine göre sıralı kâğıtların">'+groups.map(groupHtml).join('')+'</div>';
+ }
+ let batakDrag=null,batakSuppressClickUntil=0,batakRenderPending=false,localCardFlight=null;
+ function batakCanSwipe(g,c){
+@@ -919,7 +926,7 @@ function bindBatakSwipe(b,c,fan=false){
+  b.onpointerdown=e=>{
+   if(e.button!==0||e.isPrimary===false||!batakCanSwipe(room?.game,c))return;
+   clearBatakDrag();
+-  batakDrag={id:e.pointerId,c,x:e.clientX,y:e.clientY,key:batakTapKey(room.game,c),ghost:null,source:b,fan,samples:[]};
++  batakDrag={room:room.id,id:e.pointerId,c,x:e.clientX,y:e.clientY,key:batakTapKey(room.game,c),ghost:null,source:b,fan,samples:[]};
+   cardGestureSample(batakDrag,e);
+   if(room.game.type==='hoskin'){batakDrag.browseArea=b.closest?.(fan?'.batak-fan-scroll':'.suit-cards');batakDrag.browseStart=batakDrag.browseArea?.scrollLeft||0;batakDrag.direction=null;}
+   try{b.setPointerCapture(e.pointerId)}catch{}
+@@ -938,8 +945,8 @@ function bindBatakSwipe(b,c,fan=false){
+   if(d.browseArea){
+    d.direction??=hoBrowseDirection(e.clientX-d.x,e.clientY-d.y);
+    if(d.direction==='browse'){
+-    d.ghost?.remove();d.ghost=null;d.browseArea.scrollLeft=d.browseStart+d.x-e.clientX;
+-    if(e.cancelable)e.preventDefault();return;
++    d.browseArea.scrollLeft=d.browseStart+d.x-e.clientX;
++    if(Math.abs(e.clientY-d.y)>Math.max(24,Math.abs(e.clientX-d.x)*.6))d.direction='play';
+    }
+   }
+   if(d.ghost){d.ghost.style.left=e.clientX+'px';d.ghost.style.top=e.clientY+'px';if(d.moved&&e.cancelable)e.preventDefault()}
+@@ -1043,7 +1050,7 @@ function batakControls(g){
+  if(g.phase==='bid'&&yours){
+   const values=Array.from({length:9},(_,i)=>i+5).filter(v=>v>g.bid);
+   ctrl='<div class="bid-panel"><strong>Kaç el alırsın?</strong><div class="bid-buttons">'+values.map(v=>'<button type="button" class="primary" data-bid="'+v+'">'+v+'</button>').join('')+'<button type="button" class="secondary pass-button" data-bid-pass title="Yalnız bu tur geç">PAS</button><button type="button" class="secondary pass-button" data-bid="0" title="İhaleden kesin çık">TAMAM</button></div></div>';
+- }else if(g.phase==='trump'&&yours)ctrl='<div class="bid-panel"><strong class="gold-trump-prompt">Kozunu seç</strong><div class="bid-buttons">'+['♠ Maça','♥ Kupa','♦ Karo','♣ Sinek'].map((name,i)=>'<button type="button" class="secondary" data-trump="'+i+'">'+name+'</button>').join('')+'</div></div>';
++ }else if(g.phase==='trump'&&yours)ctrl='<div class="bid-panel trump-choice-panel"><strong class="gold-trump-prompt">KOZUNU SEÇ</strong><div class="bid-buttons trump-choice-buttons">'+['♠ Maça','♥ Kupa','♦ Karo','♣ Sinek'].map((name,i)=>'<button type="button" class="secondary" data-trump="'+i+'">'+name+'</button>').join('')+'</div></div>';
+  if(g.phase==='bid-confirm'&&yours)ctrl='<div class="bid-panel"><strong>En yüksek teklif: '+g.bid+'</strong><button type="button" class="primary wide" id="hoConfirmBid">✓ TAMAM</button></div>';
+  if(['bid','bid-confirm','trump'].includes(g.phase))return auctionPanel(g)+ctrl+cardHand(g);
+  return cardHand(g)+'<p class="muted">'+(yours?(g.legal?.length===1?'Tek geçerli kâğıt otomatik oynanıyor.':'Kâğıdı masaya bırak veya hızlıca it. İstersen grubu büyütüp çift dokun.'):'Diğer oyuncunun hamlesi bekleniyor.')+'</p>';
+@@ -1071,18 +1078,18 @@ function okeyOpeningActions(g){
+ function okeyControls(g){
+  const your=g.turn===room.seat,sel=selected.length;
+  const base=okeyRack(g)+rackSortBar(g);
+- const draw='<p class="own-turn-prompt" role="status">SIRA SENDE</p>';
++ const draw='';
+  if(g.type==='classic'){
+   const win=your&&g.step==='discard'?classicWins(g):new Map(),winning=sel===1&&win.has(selected[0]);
+   return base+(your?g.step==='draw'?draw:`<div class="row wrap"><button class="${winning?'secondary':'primary'} grow" id="discard" ${sel!==1?'disabled':''}>Seçili taşı at</button>${winning?'<button class="primary grow" id="classicFinish">Okey! Bitir</button>':''}${g.fromDiscard?'<button class="secondary" id="returnTile">Geri ver</button>':''}</div>${win.size?'<p class="win-hint">Bitebilen taşın üzerinde çift dokun veya Bitir seç.</p>':''}`:'<p class="muted">Diğer oyuncu oynuyor. Istakanı dizebilirsin.</p>');
+  }
+- return base+`<div class="okey-opening-status">${g.opened[room.seat]?'✓ Elin açık · uygun kırmızı kalpli taşları doğrudan gruba işle':('Açma seçeneğini seç')}<span>İşler taş atışı +101 ceza</span></div>${!g.opened[room.seat]?okeyOpeningActions(g):''}${groups.length?'<div class="melds">'+groups.map(x=>'<span class="meld">'+x.map(c=>tile(c,g)).join('')+'</span>').join('')+'</div><button class="subtle" id="clearGroups">Grupları geri al</button>':''}
++ return base+`${!g.opened[room.seat]?okeyOpeningActions(g):''}${groups.length?'<div class="melds">'+groups.map(x=>'<span class="meld">'+x.map(c=>tile(c,g)).join('')+'</span>').join('')+'</div><button class="subtle" id="clearGroups">Grupları geri al</button>':''}
+  ${your?g.step==='draw'?draw:`<div class="row wrap"><button class="primary grow" id="discard" ${sel!==1||groups.length||g.fromDiscard?'disabled':''}>Seçili taşı at</button>${g.fromDiscard?'<button class="secondary" id="returnTile">Taşı geri ver</button>':''}</div>
+  ${!g.opened[room.seat]?`<button class="secondary" id="addGroup" ${sel<2?'disabled':''}>Seçili taşlardan grup oluştur</button>`:'<button class="secondary" id="meld" '+(sel<2?'disabled':'')+'>Grubu masaya işle</button>'}
+  ${g.opened[room.seat]&&sel===1&&g.melds.some(m=>okeyMeldExtension(m,selected[0],g))?'<p class="win-hint">Seçili taşı işlemek için masada aydınlanan gruba dokun.</p>':''}`:'<p class="muted">Diğer oyuncu oynuyor. Istakanı dizebilirsin.</p>'}`;
+ }
+ 
+-function voicePanel(){let mine=room.members.find(x=>x.id===room.me);const n=room.members.filter(m=>m.voice).length;return `<section class="voicepanel row"><div class="grow"><strong>🎙 Canlı sesli sohbet</strong><small>${voiceStatus|| (n?n+' kişi sesli sohbette':'Mikrofonun kapalı')}</small></div><button class="${localStream?'secondary':'primary'}" id="voiceToggle">${localStream?'Sesten çık':'Sese katıl'}</button>${localStream?'<button class="subtle" id="muteToggle">'+(muted?'Sesi aç':'Sustur')+'</button>':''}</section>`}
++function voicePanel(){const mine=room.members.find(x=>x.id===room.me),n=room.members.filter(m=>m.listening||m.voice).length,talking=room.members.filter(m=>m.voice).length;return '<section class="voicepanel row wrap"><div class="grow"><strong>🎙 Canlı sesli sohbet</strong><small>'+esc(voiceStatus||(talking?talking+' mikrofon açık · '+n+' dinleyici':n+' dinleyici · Mikrofonlar kapalı'))+'</small></div><button class="primary" id="voiceToggle">'+(localStream?'Mikrofonu kapat':mine?.listening?'Mikrofonu aç':'Sese katıl')+'</button>'+(mine?.listening||localStream?'<button class="secondary" id="voiceLeave">Sesten çık</button><button class="subtle" id="voiceRetry">Sesi dinle</button>':'')+(localStream?'<button class="subtle" id="muteToggle">'+(muted?'Mikrofonu aç':'Sustur')+'</button>':'')+'</section>'}
+ function peopleView(){let own=room.owner===room.me;return voicePanel()+`<section class="panel"><h3>Katılımcılar · ${room.members.length}</h3>${room.members.map(m=>`<div class="role-row">${avatarMarkup(m)}<div class="grow"><strong><span class="statusdot ${m.online?'':'offline'}"></span>${esc(m.name)}${m.id===room.me?' (Sen)':''}</strong><div class="muted">${m.id===room.owner?'Yönetici · ':''}${m.seat===null?'Seyirci':(m.seat+1)+'. oyuncu'}${m.voice?' · 🎙':''}</div></div>${own&&m.id!==room.me&&m.seat!==null?'<button class="subtle" data-spectator="'+m.id+'">Seyirci yap</button>':''}${own&&m.seat===null?room.seats.map((s,i)=>!s||!s.online||s.bot?'<button class="subtle" data-assign="'+m.id+'" data-seat="'+i+'">Koltuk '+(i+1)+'</button>':'').join(''):''}${m.id!==room.me?'<button class="subtle report-button" data-report-member="'+m.id+'">Şikâyet</button>':''}</div>`).join('')}</section>${room.seat===null?'<section class="panel stack"><h3>Boş koltuğa geç</h3>'+room.seats.map((s,i)=>!s||!s.online||s.bot?'<button class="secondary" data-claim="'+i+'">'+(i+1)+'. koltuğa otur</button>':'').join('')+'</section>':''}<button class="danger wide" id="leave">Masadan ayrıl</button>`}
+ function chatMessage(m){
+  if(m.music)return '<div class="message"><strong>'+esc(m.name)+'</strong><div class="file-message"><span>🎵 '+(m.music.provider==='youtube'?'YouTube önerisi':'Radyo önerisi')+'</span><button class="secondary" data-music-message="'+esc(m.id)+'">Dinlemek istiyorum</button></div></div>';
+@@ -1090,6 +1097,78 @@ function chatMessage(m){
+ }
+ function chatView(draft){return voicePanel()+`<section class="panel stack"><h3>Yazılı sohbet</h3><div class="chat-list" id="chatList">${room.chat.length?room.chat.map(chatMessage).join(''):'<p class="muted">İlk mesajı sen yaz.</p>'}</div><form id="chatForm" class="row"><input id="chatInput" maxlength="500" placeholder="Mesaj yaz…" value="${esc(draft)}"><button class="primary">Gönder</button></form></section>`}
+ function chatRoomView(draft){return '<div class="notice">Odada kalma süren: <b id="roomClock"></b></div>'+voicePanel()+`<section class="panel stack"><h3>Şu an odada</h3><div class="chat-members">${room.members.filter(m=>m.online).map(m=>`<div class="chat-member"><span class="chat-avatar" aria-hidden="true">${esc((m.name||'?').slice(0,1).toLocaleUpperCase('tr-TR'))}</span><div class="grow"><strong>${esc(m.name)}${m.id===room.me?' (Sen)':''}</strong><small>${m.voice?'🎙 Sesli sohbette':'Mikrofon kapalı'} · Konuşma tahmini: ${elapsed(m.speechMs||0)} · Ses bağlantısı: ${elapsed(m.voiceMs||0)}</small>${m.id!==room.me?'<button class="subtle" data-mute-peer="'+m.id+'">'+(mutedPeers.has(m.id)?'Sesi aç':'Sustur')+'</button><button class="subtle report-button" data-report-member="'+m.id+'">Şikâyet</button>':''}</div></div>`).join('')}</div></section><section class="panel stack"><h3>Yazılı sohbet</h3><div class="chat-list" id="chatList">${room.chat.length?room.chat.map(chatMessage).join(''):'<p class="muted">Hoş geldin! İlk mesajı sen yaz.</p>'}</div><form id="chatForm" class="row"><input id="chatInput" maxlength="500" placeholder="Mesaj yaz…" value="${esc(draft)}"><button class="primary">Gönder</button></form></section><button class="secondary wide" id="chatExit">Salona dön</button>`}
++async function startTableNow(){
++ if(!room||room.owner!==room.me||room.game&&room.game.phase!=='done'||busy)return;
++ const full=room.seats.every(seat=>seat?.online&&!seat.bot);
++ const autoBots=!full&&botPreference;
++ if(!full&&!autoBots){toast('Arkadaşlarını bekle veya boş koltukları robotla tamamla.');return}
++ await doAction('start',{autoBots,pacedBots:true});
++}
++const tableInviteStatus={pending:'Yanıt bekleniyor',accepted:'Onayladı',declined:'Reddetti',later:'Meşgulüm dedi'};
++function tableFriendMatch(user,query){
++ const q=turkuKey(query).replace(/^#/,'');
++ return !q||turkuKey(user.label).includes(q)||String(user.memberNumber||'')===q;
++}
++async function tableFriendsDialog(){
++ const id=room?.id;if(!id||room.type==='chat')return;
++ try{
++  let data=await req('social-list',{},false);if(room?.id!==id)return;
++  const sending=new Set();
++  dialog('<h2>Davet edilecek kişiler</h2><div class="stack"><label for="tableFriendSearch">İsim veya üye numarasıyla ara</label><input id="tableFriendSearch" type="search" inputmode="search" placeholder="İsim veya üye numarası" autocomplete="off"><div id="tableFriends" class="social-list"></div><p class="muted">Kişiye dokunarak doğrudan davet gönder. Onaylayınca boş oyuncu koltuğuna gelir.</p><button class="secondary" id="tableRefreshFriends">Davetleri yenile</button><button class="secondary" id="tableShareLink">Bağlantı ile paylaş</button><button class="primary" id="tableWaitFriends">Masaya dön</button></div>');
++  const draw=()=>{
++   if(!$('tableFriends')||room?.id!==id)return;
++   const q=$('tableFriendSearch').value;
++   const invited=new Map(data.invites.filter(i=>i.kind==='table'&&i.room_id===id&&i.sender===data.me).reverse().map(i=>[i.recipient,i.status]));
++   const users=data.users.filter(u=>tableFriendMatch(u,q));
++   $('tableFriends').innerHTML=users.map(u=>{
++    const status=invited.get(u.id),alreadyAtTable=status==='accepted'&&u.location===room.name,disabled=u.dnd||sending.has(u.id)||status==='pending'||alreadyAtTable;
++    return '<button type="button" class="table-friend-choice secondary" data-table-invite="'+esc(u.id)+'" '+(disabled?'disabled':'')+'><span><strong>'+esc(u.label)+(u.memberNumber?' · #'+esc(u.memberNumber):'')+'</strong><small>'+(u.online?'● Çevrim içi':'○ Çevrim dışı')+(u.dnd?' · Rahatsız etmeyin':'')+'</small></span><span>'+esc(sending.has(u.id)?'Gönderiliyor…':(status==='accepted'&&!alreadyAtTable?'Tekrar davet et':tableInviteStatus[status])||'Davet et')+'</span></button>';
++   }).join('')||'<p class="muted">Üye bulunamadı.</p>';
++   dc.querySelectorAll('[data-table-invite]').forEach(b=>b.onclick=async()=>{
++    if(room?.id!==id||sending.has(b.dataset.tableInvite))return;
++    const to=b.dataset.tableInvite;sending.add(to);draw();
++    try{
++     const v=await req('social-send',{room:id,to,kind:'table',game:room.type},false);
++     botPreference=false;
++     const pending={id:v.inviteId,kind:'table',room_id:id,sender:data.me,recipient:to,status:'pending'};
++     data.invites=[pending,...data.invites.filter(i=>!(i.kind==='table'&&i.room_id===id&&i.sender===data.me&&i.recipient===to))];
++     if(socialData?.me===data.me)socialData.invites=[pending,...socialData.invites.filter(i=>i.id!==pending.id)];
++     if($('autoBots'))$('autoBots').checked=false;toast('Davet gönderildi.');
++    }catch(e){error(e)}finally{sending.delete(to);draw()}
++   });
++  };
++  draw();$('tableFriendSearch').oninput=async()=>{draw();const q=$('tableFriendSearch')?.value.trim().replace(/^#/,'');if(!/^[0-9]{4,8}$/.test(q))return;try{const found=await req('social-list',{number:q},false);if($('tableFriendSearch')?.value.trim().replace(/^#/,'')!==q||room?.id!==id)return;for(const u of found.users){const n=data.users.findIndex(x=>x.id===u.id);if(n>=0)data.users[n]=u;else data.users.push(u)}draw()}catch(e){error(e)}};bind('tableWaitFriends',closeDialog);bind('tableShareLink',inviteDialog);
++  bind('tableRefreshFriends',async()=>{try{data=await req('social-list',{},false);draw()}catch(e){error(e)}});
++ }catch(e){error(e)}
++}
++async function answerInvitation(invite,answer){
++ const direct=invite.kind==='table'&&answer==='accepted';
++ if(direct&&busy){toast('Hamlen tamamlanınca tekrar dene.');return false}
++ if(direct){busy=true;pollAbort?.abort()}
++ const epoch=roomEpoch;
++ try{
++  const v=await req('social-answer',{invite:invite.id,answer},false);
++  if(epoch!==roomEpoch||!access)return false;
++  if(v.joined){
++   const old=room?.id;
++   if(old&&old!==v.joined.room.id){try{await req('leave',{},false)}catch(e){toast('Önceki masa bağlantısı kapatılıyor.')}await resetRoom()}
++   else if(old!==v.joined.room.id){roomEpoch++;pollAbort?.abort();}
++   token=v.joined.token;room=v.joined.room;connected=true;if(Number.isFinite(room.serverNow))tableClockOffset=Date.now()-room.serverNow;
++   persistedSessionKey='';setSaved();syncGameMelody();syncTableMusic();afterJoin();syncVoice();toast('Arkadaşının masasına katıldın.');
++   if($('tableInviteNotice'))$('tableInviteNotice').hidden=true;
++  }else if(v.roomId){await switchRoom(v.roomId)}
++  return true;
++ }finally{if(direct)busy=false}
++}
++let tableInviteAnswering=false;
++function showTableInvite(data){
++ const notice=$('tableInviteNotice');if(!notice)return;
++ const i=access&&data.invites.find(i=>i.kind==='table'&&i.recipient===data.me&&i.status==='pending');
++ notice.hidden=!i;if(!i||tableInviteAnswering)return;
++ notice.innerHTML='<button type="button" class="invite-open" id="openInviteBubble"><strong>'+esc(i.label)+' seni '+esc(gameTitle(i.game))+' masasına davet ediyor.</strong><small>Davetini görüntüle ›</small></button>'+(room&&room.id!==i.room_id?'<small>Kabul edersen mevcut masadan ayrılırsın.</small>':'')+'<div class="row"><button id="acceptTableInvite" class="primary grow">Onayla</button><button id="declineTableInvite" class="secondary grow">Reddet</button><button id="busyTableInvite" class="secondary grow">Meşgulüm</button></div>';
++ const respond=async answer=>{if(tableInviteAnswering)return;tableInviteAnswering=true;notice.querySelectorAll('button').forEach(b=>b.disabled=true);try{if(await answerInvitation(i,answer)){notice.hidden=true;data.invites=data.invites.filter(x=>x.id!==i.id)}}catch(e){error(e)}finally{tableInviteAnswering=false;showTableInvite(data)}};
++ bind('openInviteBubble',()=>openPendingInvites());bind('acceptTableInvite',()=>respond('accepted'));bind('declineTableInvite',()=>respond('declined'));bind('busyTableInvite',()=>respond('later'));
++}
+ function inviteDialog(){
+  closeSalonMenu();if(room?.privateRoom){toast('Bu özel oda sadece davetli iki kişiye açık.');return}
+  const u=room?shareURL():location.origin+'/', invitation=room?(room.type==='chat'?'Muhabbet Odasına davetlisin!':room.name+' masasına davetlisin!'):'Kahve Zamanı’nda buluşalım!';
+@@ -1099,7 +1178,7 @@ function inviteDialog(){
+ }
+ function play(action){if(typeof sceneDealInProgress==='function'&&sceneDealInProgress(room,tab)&&['bid','bid-pass','calc-ready'].includes(action.kind))return;return doAction('play',{action})}
+ function bind(id,fn){let x=$(id);if(x)x.onclick=fn}
+-function bindRoom(){document.querySelectorAll('[data-personal-end]').forEach(b=>b.onclick=()=>{unlockEffects();if(!effectEnabledFor(b.dataset.personalEnd))return toast('Özel buton sesleri kapalı.');if(!customEffectPlay(b.dataset.personalEnd))toast('Ses hazırlanıyor; tekrar dokun.')});bindTavla();bind('pointsSettingsOpen',pointsDialog);bind('pointsYes',()=>doAction('points-vote',{accept:true}));bind('pointsNo',()=>doAction('points-vote',{accept:false}));bind('okeyLeaveTable',()=>returnToSalon());document.querySelectorAll('[data-report-member]').forEach(b=>b.onclick=()=>{const m=room.members.find(x=>x.id===b.dataset.reportMember);if(m)reportDialog(m.name,{member:m.id})});document.querySelectorAll('[data-music-message]').forEach(b=>b.onclick=()=>{const m=room.chat.find(x=>x.id===b.dataset.musicMessage);if(m?.music)playSharedMusic(m.music)});dc.querySelectorAll('[data-mute-peer]').forEach(()=>{});document.querySelectorAll('[data-mute-peer]').forEach(b=>b.onclick=()=>{let id=b.dataset.mutePeer;if(mutedPeers.has(id))mutedPeers.delete(id);else mutedPeers.add(id);if($('audio-'+id))$('audio-'+id).muted=mutedPeers.has(id);render()});bind('cardSort',()=>{cardSortMode=cardSortMode==='suit'?'trump':'suit';render()});bind('reactionOpen',reactionDialog);bind('gameSound',audioSettings);bind('turnPropose',()=>doAction(['classic','okey','batak','hoskin'].includes(room.type)?'turn-set':'turn-propose',{seconds:Number($('turnSeconds').value)}));bind('turnYes',()=>doAction('turn-vote',{accept:true}));bind('turnNo',()=>doAction('turn-vote',{accept:false}));bind('hoCalculate',()=>hoCalculationDialog());bind('hoDeclare',()=>play({kind:'declare'}));bind('hoTake',()=>play({kind:'bury-take'}));bind('hoConfirmBid',()=>play({kind:'confirm-bid'}));bind('hoRecalculate',()=>hoExchangeDialog());bind('hoBegin',()=>play({kind:'begin'}));bindHoBid();bind('hoAdjust',hoAdjustDialog);if($('autoBots'))$('autoBots').onchange=()=>{botPreference=$('autoBots').checked};bind('start',()=>doAction('start',{autoBots:botPreference,pacedBots:true}));bind('rules',()=>dialog(`<h2>${gameTitle(room.type)} kuralları</h2><div class="stack"><p>${room.type==='tavla'?'İki oyuncu, 15 pul. Zar at, geçerli pulu ve hedef haneyi seç. Çift zar dört kez oynanır. Kırılan pul önce oyuna girer; iki rakip pul bulunan haneye gidilemez. Bütün pulları evine toplayınca dışarı al. İlk 15 pulu toplayan kazanır. Mars 2, katmerli mars 3 puan.':room.type==='hoskin'?('80 kâğıt, '+ (room.rules?.players===4?'4 oyuncu, 20’şer kâğıt, gömüsüz.':'3 oyuncu, 25’er kâğıt, 5 gömü.')+' As > Papaz > Kız > Vale > 10. İhale 550; '+(room.rules?.players===4?'kazanan koz seçer.':'kazanan gömüyü alır ve beş kâğıdı geri gömer.')+' Renge uy; normal renkte yükseltmek şart değil. Koz açıldıysa mümkünse yükselt. Koz varsa en yüksek koz, yoksa açılan rengin en büyük kâğıdı eli alır. Eşit güçte ilk atılan kazanır. Renk yoksa koz çak; koz da yoksa istediğini at. Dağıtımdan sonra herkes HESAPLA ile kendi beyanını inceler ve HAZIR der. Ardından ihale başlar. En yüksek teklif sahibi TAMAM der; herkes BAŞLA ile onaylar. Üç kişilik oyunda gömü bu onaylardan sonra ihale sahibine açılır; tüm 30 kâğıt hesap masasına yerleşir. İstemediğin beşini seç, kozu belirle ve HAZIRIM de. Koz seç ve ilk kâğıdını tek dokunuşla at. Grup başlığına çift dokunarak büyüt. Geri gömülen beş kâğıt puana dahil edilmez; son el 20 puan.'):room.type==='batak'?'Dört kişi, 52 kart. İhale 5 ile başlar. Oyuncular sırayla önceki teklifi yükseltir veya pas geçer. PAS yalnız o tur geçer. TAMAM diyen ihaleden çekilir. Herkes TAMAM dediğinde en yüksek teklif sahibi koz seçer. Herkes pas geçerse son oyuncuya 5 kalır; oyun sağdaki oyuncuya doğru ilerler. Açılan renge uyulur; o renkte masadaki en yüksek kâğıdı geçebilen bir kâğıt varsa onu oynamak zorunludur. Daha büyük yoksa aynı renk küçük kâğıt oynanır. Açılan renk elde yoksa koz atılır; varsa masadaki kozu geçmek zorunludur. Renk ve koz yoksa herhangi bir kâğıt oynanabilir. Alan oyuncu sonraki eli açar. Her alınan el maç hanesine 1 puan olarak eklenir; 9 veya 11 el sonunda sıralama açıklanır. İhaleyi tutturamayan ayrıca BATTI olarak gösterilir. Her oyuncunun aldığı el sayısı anında profilinde herkese görünür. Yalnızca bir geçerli kâğıt kaldığında sistem onu otomatik oynar. Birden fazla geçerli kâğıt varsa oyuncu kendisi seçer.':room.type==='classic'?'OKEY: dört oyuncu; 14 taş, başlayan oyuncuda 15. Aynı renkte ardışık en az üç taş veya aynı sayı farklı renklerden en az üç taş, yahut yedi çift ile bitirilir. Masaya seri açılmaz. Taş seçip çift dokunarak at; el tamamlanırsa otomatik bitir. Normal bitiş 2, çifte bitiş 4 puan; okey atarak bitiş iki kat puan.':'Dört kişi. Taş çek, SERİ AÇ veya ÇİFT AÇ düğmesine bas, sonra taş at. Çift açmak için aynı renk ve sayıdan en az beş ayrı geçerli çift gerekir (10 taş). Seriler en az üç ardışık aynı renk veya aynı sayı farklı renk taşlardan oluşur. Normal oyunda ilk seri açmada en az 101 gerekir. Katlamalı oyunda en yüksek açılıştan en az 1 puan fazla açılır. Eşin açtıysa 101 yeterlidir. Açtıktan sonra yeni grup oluşturabilir veya masadaki gruplara taş işleyebilirsin. İşler taş atmak 101 ceza puanı getirir; kırmızı kalp işler taşı gösterir. Son taşı atarak bitir. Açmayanlar 202, açanlar kalan taşları kadar ceza puanı alır.'}</p><p class="muted">Masa kurulurken seçilen oyun biçimi uygulanır.</p><button class="primary" id="closeRules">Tamam</button></div>`));if($('rules'))$('rules').addEventListener('click',()=>bind('closeRules',closeDialog));document.querySelectorAll('[data-bid-pass]').forEach(b=>b.onclick=()=>play({kind:'bid-pass'}));document.querySelectorAll('[data-bid]').forEach(b=>b.onclick=()=>play({kind:'bid',value:+b.dataset.bid}));document.querySelectorAll('[data-trump]').forEach(b=>b.onclick=()=>play({kind:'trump',value:+b.dataset.trump}));app.querySelectorAll('[data-card]').forEach(b=>b.onclick=()=>play({kind:'play',card:+b.dataset.card}));document.querySelectorAll('[data-select]').forEach(b=>b.onclick=()=>{if(performance.now()>=suppressTileClick)handleTileTap(+b.dataset.select)});document.querySelectorAll('[data-pile]').forEach(bindPilePointer);document.querySelectorAll('[data-rack-mode]').forEach(b=>b.onclick=()=>changeRackMode(b.dataset.rackMode));bind('classicFinish',()=>play({kind:'finish',card:selected[0]}));bind('undoRack',undoRack);document.querySelectorAll('[data-draw]').forEach(b=>b.onclick=()=>play({kind:'draw',source:b.dataset.draw}));bind('returnTile',()=>play({kind:'return'}));bind('discard',()=>play({kind:'discard',card:selected[0]}));bind('addGroup',()=>{groups.push([...selected]);selected=[];render()});bind('clearGroups',()=>{groups=[];selected=[];render()});bind('openSets',()=>submitOkeyOpening('sets'));bind('openPairs',()=>submitOkeyOpening('pairs'));bind('meld',()=>play({kind:'meld',cards:selected}));document.querySelectorAll('[data-extend]').forEach(b=>b.onclick=()=>play({kind:'extend',index:+b.dataset.extend,card:selected[0]}));document.querySelectorAll('[data-claim]').forEach(b=>b.onclick=()=>doAction('seat',{seat:+b.dataset.claim}));document.querySelectorAll('[data-spectator]').forEach(b=>b.onclick=()=>doAction('role',{member:b.dataset.spectator,role:'spectator'}));document.querySelectorAll('[data-assign]').forEach(b=>b.onclick=()=>doAction('role',{member:b.dataset.assign,role:'player',seat:+b.dataset.seat}));bind('leave',()=>dialog('<h2>Masadan ayrılsın mı?</h2><div class="stack"><p>Diğer katılımcılar masayı kullanmaya devam edebilir. Koltuğun boşalır.</p><button class="danger" id="confirmLeave">Ayrıl</button><button class="subtle" id="stay">Kal</button></div>'));if($('leave'))$('leave').addEventListener('click',()=>{bind('stay',closeDialog);bind('confirmLeave',async()=>{if(await doAction('leave')){closeDialog();await resetRoom();toast('Masadan ayrıldın.')}})});if($('chatForm'))$('chatForm').onsubmit=async e=>{e.preventDefault();let v=$('chatInput').value.trim();const target=tab==='table'&&room.type!=='chat'?tableTargetMember():null;if(v&&await doAction('chat',{text:target?'@'+target.name+' '+v:v})){if($('chatInput'))$('chatInput').value='';if($('chatList'))$('chatList').scrollTop=$('chatList').scrollHeight}};bind('chatExit',returnToSalon);bind('voiceToggle',toggleVoice);bind('muteToggle',()=>{muted=!muted;localStream?.getAudioTracks().forEach(t=>t.enabled=!muted);render()})}
++function bindRoom(){bind('startInvite',tableFriendsDialog);document.querySelectorAll('[data-personal-end]').forEach(b=>b.onclick=()=>{unlockEffects();if(!effectEnabledFor(b.dataset.personalEnd))return toast('Özel buton sesleri kapalı.');if(!customEffectPlay(b.dataset.personalEnd))toast('Ses hazırlanıyor; tekrar dokun.')});bindTavla();bind('pointsSettingsOpen',pointsDialog);bind('pointsYes',()=>doAction('points-vote',{accept:true}));bind('pointsNo',()=>doAction('points-vote',{accept:false}));bind('okeyLeaveTable',()=>returnToSalon());document.querySelectorAll('[data-report-member]').forEach(b=>b.onclick=()=>{const m=room.members.find(x=>x.id===b.dataset.reportMember);if(m)reportDialog(m.name,{member:m.id})});document.querySelectorAll('[data-music-message]').forEach(b=>b.onclick=()=>{const m=room.chat.find(x=>x.id===b.dataset.musicMessage);if(m?.music)playSharedMusic(m.music)});dc.querySelectorAll('[data-mute-peer]').forEach(()=>{});document.querySelectorAll('[data-mute-peer]').forEach(b=>b.onclick=()=>{let id=b.dataset.mutePeer;if(mutedPeers.has(id))mutedPeers.delete(id);else mutedPeers.add(id);if($('audio-'+id))$('audio-'+id).muted=mutedPeers.has(id);render()});bind('cardSort',()=>{cardSortMode=cardSortMode==='suit'?'trump':'suit';render()});bind('reactionOpen',reactionDialog);bind('gameSound',audioSettings);bind('turnPropose',()=>doAction(['classic','okey','batak','hoskin'].includes(room.type)?'turn-set':'turn-propose',{seconds:Number($('turnSeconds').value)}));bind('turnYes',()=>doAction('turn-vote',{accept:true}));bind('turnNo',()=>doAction('turn-vote',{accept:false}));bind('hoCalculate',()=>hoCalculationDialog());bind('hoDeclare',()=>play({kind:'declare'}));bind('hoTake',()=>play({kind:'bury-take'}));bind('hoConfirmBid',()=>play({kind:'confirm-bid'}));bind('hoRecalculate',()=>hoExchangeDialog());bind('hoBegin',()=>play({kind:'begin'}));bindHoBid();bind('hoAdjust',hoAdjustDialog);if($('autoBots'))$('autoBots').onchange=()=>{botPreference=$('autoBots').checked};bind('start',startTableNow);bind('rules',()=>dialog(`<h2>${gameTitle(room.type)} kuralları</h2><div class="stack"><p>${room.type==='tavla'?'İki oyuncu, 15 pul. Zar at, geçerli pulu ve hedef haneyi seç. Çift zar dört kez oynanır. Kırılan pul önce oyuna girer; iki rakip pul bulunan haneye gidilemez. Bütün pulları evine toplayınca dışarı al. İlk 15 pulu toplayan kazanır. Mars 2, katmerli mars 3 puan.':room.type==='hoskin'?('80 kâğıt, '+ (room.rules?.players===4?'4 oyuncu, 20’şer kâğıt, gömüsüz.':'3 oyuncu, 25’er kâğıt, 5 gömü.')+' As > Papaz > Kız > Vale > 10. İhale 550; '+(room.rules?.players===4?'kazanan koz seçer.':'kazanan gömüyü alır ve beş kâğıdı geri gömer.')+' Renge uy; normal renkte yükseltmek şart değil. Koz açıldıysa mümkünse yükselt. Koz varsa en yüksek koz, yoksa açılan rengin en büyük kâğıdı eli alır. Eşit güçte ilk atılan kazanır. Renk yoksa koz çak; koz da yoksa istediğini at. Dağıtımdan sonra herkes HESAPLA ile kendi beyanını inceler ve HAZIR der. Ardından ihale başlar. En yüksek teklif sahibi TAMAM der; herkes BAŞLA ile onaylar. Üç kişilik oyunda gömü bu onaylardan sonra ihale sahibine açılır; tüm 30 kâğıt hesap masasına yerleşir. İstemediğin beşini seç, kozu belirle ve HAZIRIM de. Koz seç ve ilk kâğıdını tek dokunuşla at. Grup başlığına çift dokunarak büyüt. Geri gömülen beş kâğıt puana dahil edilmez; son el 20 puan.'):room.type==='batak'?'Dört kişi, 52 kart. İhale 5 ile başlar. Oyuncular sırayla önceki teklifi yükseltir veya pas geçer. PAS yalnız o tur geçer. TAMAM diyen ihaleden çekilir. Herkes TAMAM dediğinde en yüksek teklif sahibi koz seçer. Herkes pas geçerse son oyuncuya 5 kalır; oyun sağdaki oyuncuya doğru ilerler. Açılan renge uyulur; o renkte masadaki en yüksek kâğıdı geçebilen bir kâğıt varsa onu oynamak zorunludur. Daha büyük yoksa aynı renk küçük kâğıt oynanır. Açılan renk elde yoksa koz atılır; varsa masadaki kozu geçmek zorunludur. Renk ve koz yoksa herhangi bir kâğıt oynanabilir. Alan oyuncu sonraki eli açar. Her alınan el maç hanesine 1 puan olarak eklenir; 9 veya 11 el sonunda sıralama açıklanır. İhaleyi tutturamayan ayrıca BATTI olarak gösterilir. Her oyuncunun aldığı el sayısı anında profilinde herkese görünür. Yalnızca bir geçerli kâğıt kaldığında sistem onu otomatik oynar. Birden fazla geçerli kâğıt varsa oyuncu kendisi seçer.':room.type==='classic'?'OKEY: dört oyuncu; 14 taş, başlayan oyuncuda 15. Aynı renkte ardışık en az üç taş veya aynı sayı farklı renklerden en az üç taş, yahut yedi çift ile bitirilir. Masaya seri açılmaz. Taş seçip çift dokunarak at; el tamamlanırsa otomatik bitir. Normal bitiş 2, çifte bitiş 4 puan; okey atarak bitiş iki kat puan.':'Dört kişi. Taş çek, SERİ AÇ veya ÇİFT AÇ düğmesine bas, sonra taş at. Çift açmak için aynı renk ve sayıdan en az beş ayrı geçerli çift gerekir (10 taş). Seriler en az üç ardışık aynı renk veya aynı sayı farklı renk taşlardan oluşur. Normal oyunda ilk seri açmada en az 101 gerekir. Katlamalı oyunda en yüksek açılıştan en az 1 puan fazla açılır. Eşin açtıysa 101 yeterlidir. Açtıktan sonra yeni grup oluşturabilir veya masadaki gruplara taş işleyebilirsin. İşler taş atmak 101 ceza puanı getirir; kırmızı kalp işler taşı gösterir. Son taşı atarak bitir. Açmayanlar 202, açanlar kalan taşları kadar ceza puanı alır.'}</p><p class="muted">Masa kurulurken seçilen oyun biçimi uygulanır.</p><button class="primary" id="closeRules">Tamam</button></div>`));if($('rules'))$('rules').addEventListener('click',()=>bind('closeRules',closeDialog));document.querySelectorAll('[data-bid-pass]').forEach(b=>b.onclick=()=>play({kind:'bid-pass'}));document.querySelectorAll('[data-bid]').forEach(b=>b.onclick=()=>play({kind:'bid',value:+b.dataset.bid}));document.querySelectorAll('[data-trump]').forEach(b=>b.onclick=()=>play({kind:'trump',value:+b.dataset.trump}));app.querySelectorAll('[data-card]').forEach(b=>b.onclick=()=>play({kind:'play',card:+b.dataset.card}));document.querySelectorAll('[data-select]').forEach(b=>b.onclick=()=>{if(performance.now()>=suppressTileClick)handleTileTap(+b.dataset.select)});document.querySelectorAll('[data-pile]').forEach(bindPilePointer);document.querySelectorAll('[data-rack-mode]').forEach(b=>b.onclick=()=>changeRackMode(b.dataset.rackMode));bind('classicFinish',()=>play({kind:'finish',card:selected[0]}));bind('undoRack',undoRack);document.querySelectorAll('[data-draw]').forEach(b=>b.onclick=()=>play({kind:'draw',source:b.dataset.draw}));bind('returnTile',()=>play({kind:'return'}));bind('discard',()=>play({kind:'discard',card:selected[0]}));bind('addGroup',()=>{groups.push([...selected]);selected=[];render()});bind('clearGroups',()=>{groups=[];selected=[];render()});bind('openSets',()=>submitOkeyOpening('sets'));bind('openPairs',()=>submitOkeyOpening('pairs'));bind('meld',()=>play({kind:'meld',cards:selected}));document.querySelectorAll('[data-extend]').forEach(b=>b.onclick=()=>play({kind:'extend',index:+b.dataset.extend,card:selected[0]}));document.querySelectorAll('[data-claim]').forEach(b=>b.onclick=()=>doAction('seat',{seat:+b.dataset.claim}));document.querySelectorAll('[data-spectator]').forEach(b=>b.onclick=()=>doAction('role',{member:b.dataset.spectator,role:'spectator'}));document.querySelectorAll('[data-assign]').forEach(b=>b.onclick=()=>doAction('role',{member:b.dataset.assign,role:'player',seat:+b.dataset.seat}));bind('leave',()=>dialog('<h2>Masadan ayrılsın mı?</h2><div class="stack"><p>Diğer katılımcılar masayı kullanmaya devam edebilir. Koltuğun boşalır.</p><button class="danger" id="confirmLeave">Ayrıl</button><button class="subtle" id="stay">Kal</button></div>'));if($('leave'))$('leave').addEventListener('click',()=>{bind('stay',closeDialog);bind('confirmLeave',async()=>{if(await doAction('leave')){closeDialog();await resetRoom();toast('Masadan ayrıldın.')}})});if($('chatForm'))$('chatForm').onsubmit=async e=>{e.preventDefault();let v=$('chatInput').value.trim();const target=tab==='table'&&room.type!=='chat'?tableTargetMember():null;if(v&&await doAction('chat',{text:target?'@'+target.name+' '+v:v})){if($('chatInput'))$('chatInput').value='';if($('chatList'))$('chatList').scrollTop=$('chatList').scrollHeight}};bind('chatExit',returnToSalon);bind('voiceToggle',toggleVoice);bind('voiceLeave',leaveVoice);bind('voiceRetry',retryVoiceAudio);bind('muteToggle',()=>{muted=!muted;localStream?.getAudioTracks().forEach(t=>t.enabled=!muted);render()})}
+ // Pointer-based drag works for both touch and mouse without starting a second game action.
+ document.addEventListener('pointerdown',e=>{
+  const tile=e.target.closest('.okey-rack [data-select]');if(!tile||e.button!==0)return;
+@@ -1131,23 +1210,49 @@ async function returnToSalon(gameType,hoMode='three'){
+  if(!room||busy)return;
+  const next=['classic','okey','batak','hoskin','tavla'].includes(gameType)?gameType:null;
+  const leave=async()=>{closeDialog();if(await doAction('leave')){await resetRoom();if(next)createDialog(next,hoMode);else toast('Oyun salonuna döndün.')}};
+- if(room.seat===null)return leave();
++ if(room.seat===null||!room.game||room.game.phase==='done')return leave();
+  dialog('<h2>'+(next?esc(gameTitle(next))+' oyununa geç':'Masadan ayrıl')+'</h2><p>Koltuğun boşalır. Diğer oyuncular devam edebilir.</p><div class="row"><button id="salonStay" class="secondary grow">Masada kal</button><button id="salonConfirm" class="primary grow">'+(next?'Oyuna geç':'Masadan ayrıl')+'</button></div>');
+  bind('salonStay',closeDialog);bind('salonConfirm',leave);
+ }
+ async function resetRoom(){roomEpoch++;pollAbort?.abort();persistedSessionKey='';clearInterval(pollTimer);if(room)localStorage.removeItem(sessionKey(room.id));localStorage.removeItem('kahve.lastRoom');stopVoice();token='';room=null;syncTableMusic();history.replaceState(null,'','/');home()}
+-let localStream=null,muted=false,voiceStatus='',peers=new Map(),seenSignals=new Set(),voiceQueue=Promise.resolve();
+-function stopVoice(){stopSpeechMeter();for(const id of peers.keys())dropPeer(id);localStream?.getTracks().forEach(t=>t.stop());localStream=null;muted=false;voiceStatus='';seenSignals.clear()}
++let localStream=null,muted=false,voiceStatus='',peers=new Map(),seenSignals=new Set(),voiceQueue=Promise.resolve(),listenRoomId=null;
++function stopVoice(){stopSpeechMeter();for(const id of peers.keys())dropPeer(id);localStream?.getTracks().forEach(t=>t.stop());localStream=null;muted=false;voiceStatus='';seenSignals.clear();listenRoomId=null}
+ function dropPeer(id){let p=peers.get(id);if(p){p.pc.close();peers.delete(id)}$('audio-'+id)?.remove()}
+-async function toggleVoice(){if(!room)return;const epoch=roomEpoch;if(localStream){stopVoice();await doAction('voice',{enabled:false});render();return}try{if(!navigator.mediaDevices?.getUserMedia||!window.RTCPeerConnection)throw new Error('Bu tarayıcı sesli sohbeti desteklemiyor. Chrome’da aç.');const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true},video:false});if(epoch!==roomEpoch||!room){stream.getTracks().forEach(t=>t.stop());return}localStream=stream;voiceStatus='Bağlantı kuruluyor…';if(!await doAction('voice',{enabled:true})){stopVoice();return}startSpeechMeter(stream);syncVoice();render()}catch(e){stopVoice();toast(e.name==='NotAllowedError'?'Mikrofon iznine izin vermelisin.':e.message)}}
+-async function signal(to,kind,data){try{await req('signal',{to,kind,data},false)}catch{}}
+-function makePeer(id){const epoch=roomEpoch;if(peers.has(id))return peers.get(id);const pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});const p={pc,pending:[],offered:false};peers.set(id,p);localStream?.getTracks().forEach(t=>pc.addTrack(t,localStream));pc.onicecandidate=e=>{if(epoch===roomEpoch&&e.candidate)signal(id,'ice',e.candidate.toJSON())};pc.ontrack=e=>{if(epoch!==roomEpoch)return;let a=$('audio-'+id);if(!a){a=document.createElement('audio');a.id='audio-'+id;a.autoplay=true;a.setAttribute('playsinline','');$('audio').append(a)}a.muted=mutedPeers.has(id);a.srcObject=e.streams[0]||new MediaStream([e.track]);a.play().catch(()=>toast('Ses için ekrana dokun.'))};pc.onconnectionstatechange=()=>{if(epoch===roomEpoch&&room&&localStream){const all=[...peers.values()];let n=all.filter(x=>x.pc.connectionState==='connected').length;voiceStatus=n?n+' kişiye ses bağlantısı kuruldu.':all.some(x=>x.pc.connectionState==='failed')?'Doğrudan ses kurulamadı. Ağ aktarımı gerekebilir.':'Diğer kişilerin bağlantısı bekleniyor.';render()}};return p}
+-async function processVoice(){if(!localStream||!room)return;const epoch=roomEpoch;let members=room.members.filter(m=>m.id!==room.me&&m.voice&&m.online);for(const id of peers.keys())if(!members.some(m=>m.id===id))dropPeer(id);
+- for(const m of members){if(epoch!==roomEpoch||!room||!localStream)return;let p=makePeer(m.id);if(room.me<m.id&&!p.offered){p.offered=true;try{let offer=await p.pc.createOffer();await p.pc.setLocalDescription(offer);if(epoch===roomEpoch)await signal(m.id,'offer',p.pc.localDescription.toJSON())}catch{}}}
+- if(epoch!==roomEpoch||!room||!localStream)return;for(const s of room.signals){if(epoch!==roomEpoch||!localStream)return;if(seenSignals.has(s.id)||!members.some(m=>m.id===s.from))continue;seenSignals.add(s.id);let p=makePeer(s.from);try{if(s.kind==='ice'){if(p.pc.remoteDescription)await p.pc.addIceCandidate(s.data);else p.pending.push(s.data)}else{await p.pc.setRemoteDescription(s.data);for(const x of p.pending)await p.pc.addIceCandidate(x).catch(()=>{});p.pending=[];if(s.kind==='offer'){let answer=await p.pc.createAnswer();await p.pc.setLocalDescription(answer);if(epoch===roomEpoch)await signal(s.from,'answer',p.pc.localDescription.toJSON())}}}catch{}}
+- if(!members.length)voiceStatus='Sesli sohbet açık; diğerleri bekleniyor.';
++async function enableRoomListening(){if(!room||listenRoomId===room.id||!window.RTCPeerConnection)return;listenRoomId=room.id;try{await req('voice-listen',{enabled:localStorage.getItem('kahve.voiceOff.'+room.id)!=='1'});syncVoice()}catch(e){voiceStatus='Sese katıl düğmesine dokun.'}}
++async function retryVoiceAudio(){for(const a of document.querySelectorAll('#audio audio'))try{await a.play()}catch{}}
++async function leaveVoice(){if(!room)return;const id=room.id;stopVoice();listenRoomId=id;localStorage.setItem('kahve.voiceOff.'+id,'1');await doAction('voice-listen',{enabled:false});render()}
++async function toggleVoice(){
++ if(!room)return;const epoch=roomEpoch;localStorage.removeItem('kahve.voiceOff.'+room.id);
++ if(localStream){stopSpeechMeter();localStream.getTracks().forEach(t=>t.stop());localStream=null;muted=false;for(const p of peers.values())p.sender?.replaceTrack(null).catch(()=>{});await doAction('voice',{enabled:false,listen:true});render();return}
++ try{if(!navigator.mediaDevices?.getUserMedia||!window.RTCPeerConnection)throw Error('Bu tarayıcı sesli sohbeti desteklemiyor.');
++  const stream=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true},video:false});
++  if(epoch!==roomEpoch||!room){stream.getTracks().forEach(t=>t.stop());return}
++  localStream=stream;listenRoomId=room.id;for(const p of peers.values())await p.sender?.replaceTrack(stream.getAudioTracks()[0]).catch(()=>{});
++  voiceStatus='Mikrofon açık; diğerleri dinleyebilir.';
++  if(!await doAction('voice',{enabled:true})){stream.getTracks().forEach(t=>t.stop());localStream=null;return}
++  startSpeechMeter(stream);syncVoice();retryVoiceAudio();render();
++ }catch(e){if(e.name==='NotAllowedError'){listenRoomId=room?.id;await doAction('voice-listen',{enabled:true});toast('Mikrofon izni verilmedi; yalnızca dinliyorsun.')}else toast(e.message)}
+ }
+-function syncVoice(){if(!room)return;let me=room.members.find(m=>m.id===room.me);if(me?.voice&&!localStream){voiceStatus='Ses için tekrar Sese katıl’a dokun.';return}if(!localStream)return;voiceQueue=voiceQueue.then(processVoice).catch(()=>{})}
++async function signal(to,kind,data){try{await req('signal',{to,kind,data},false)}catch{}}
++function makePeer(id){
++ const epoch=roomEpoch;if(peers.has(id))return peers.get(id);
++ const pc=new RTCPeerConnection({iceServers:[{urls:'stun:stun.l.google.com:19302'}]});
++ const track=localStream?.getAudioTracks()[0];const trans=pc.addTransceiver(track||'audio',{direction:'sendrecv',...(track?{streams:[localStream]}:{})});
++ const p={pc,sender:trans.sender,pending:[],offered:false};peers.set(id,p);
++ pc.onicecandidate=e=>{if(epoch===roomEpoch&&e.candidate)signal(id,'ice',e.candidate.toJSON())};
++ pc.ontrack=e=>{if(epoch!==roomEpoch)return;let a=$('audio-'+id);if(!a){a=document.createElement('audio');a.id='audio-'+id;a.autoplay=true;a.setAttribute('playsinline','');$('audio').append(a)}a.muted=mutedPeers.has(id);a.srcObject=e.streams[0]||new MediaStream([e.track]);a.play().catch(()=>{voiceStatus='Dinlemek için Sesi dinle düğmesine dokun.';render()})};
++ pc.onconnectionstatechange=()=>{if(epoch===roomEpoch&&room){const n=[...peers.values()].filter(x=>x.pc.connectionState==='connected').length;voiceStatus=n?n+' ses bağlantısı kuruldu.':'Diğer katılımcılar bekleniyor.';render()}};
++ return p;
++}
++async function processVoice(){
++ const mine=room?.members.find(m=>m.id===room.me);if(!mine||!(mine.listening||mine.voice)||!window.RTCPeerConnection)return;
++ const epoch=roomEpoch,alive=()=>epoch===roomEpoch&&room?.members.some(m=>m.id===room.me&&(m.listening||m.voice));
++ const members=room.members.filter(m=>m.id!==room.me&&m.online&&(m.listening||m.voice)&&(mine.voice||m.voice));
++ for(const id of peers.keys())if(!members.some(m=>m.id===id))dropPeer(id);
++ for(const m of members){if(!alive())return;const p=makePeer(m.id);if(room.me<m.id&&!p.offered){p.offered=true;try{const offer=await p.pc.createOffer();await p.pc.setLocalDescription(offer);if(alive())await signal(m.id,'offer',p.pc.localDescription.toJSON())}catch{}}}
++ if(!alive())return;for(const s of room.signals){if(!alive())return;if(seenSignals.has(s.id)||!members.some(m=>m.id===s.from))continue;seenSignals.add(s.id);const p=makePeer(s.from);try{if(s.kind==='ice'){if(p.pc.remoteDescription)await p.pc.addIceCandidate(s.data);else p.pending.push(s.data)}else{await p.pc.setRemoteDescription(s.data);for(const x of p.pending)await p.pc.addIceCandidate(x).catch(()=>{});p.pending=[];if(s.kind==='offer'){const answer=await p.pc.createAnswer();await p.pc.setLocalDescription(answer);if(alive())await signal(s.from,'answer',p.pc.localDescription.toJSON())}}}catch{}}
++}
++function syncVoice(){if(!room)return;const me=room.members.find(m=>m.id===room.me);if(!me?.listening&&!me?.voice){for(const id of peers.keys())dropPeer(id);return}voiceQueue=voiceQueue.then(processVoice).catch(()=>{})}
+ window.addEventListener('beforeinstallprompt',e=>{e.preventDefault();installEvent=e;$('install').hidden=false});
+ const installed=()=>matchMedia('(display-mode: standalone)').matches||navigator.standalone===true;
+ $('install').hidden=installed();window.addEventListener('appinstalled',()=>{$('install').hidden=true;installEvent=null});
+@@ -1180,7 +1285,7 @@ function hoFinalRanking(g){
+  const list=g.matchRanking||room.scores.map((score,seat)=>({score,seat})).sort((a,b)=>b.score-a.score||a.seat-b.seat).map((x,i)=>({...x,rank:i+1}));
+  return '<section class="ho-final-ranking"><h3>🏆 OYUN SONU · '+room.rules.target+' hedefi</h3>'+list.map(x=>'<div><strong>'+x.rank+'. '+esc(room.seats[x.seat]?.name||'Oyuncu')+(x.partner!==undefined?' & '+esc(room.seats[x.partner]?.name||'Oyuncu'):'')+'</strong><b>'+x.score+' P</b></div>').join('')+'</section>';
+ }
+-function hoSettings(mode='three'){return '<section class="panel stack"><h3>HOŞKİN · '+hoModeLabel(mode)+'</h3><p>'+(mode==='three'?'25’er kâğıt, 5 kapalı gömü.':'20’şer kâğıt, gömüsüz.'+(mode==='teams'?' Karşılıklı oyuncular eş, puanları ortak.':''))+' İhale 550’den başlar, 10’ar artar.</p>'+choiceTabs('hoTarget','Final puanı',[3550,4550,5550],4550,'')+'<label class="check-line"><input id="hoNoTrick" type="checkbox" checked> Hiç el alamayana beyan puanı yazma</label></section>'}
++function hoSettings(mode='three'){return '<section class="panel stack">'+choiceTabs('hoTarget','Final puanı',[3550,4550,5550],4550,'')+'<label class="check-line"><input id="hoNoTrick" type="checkbox" checked> Hiç el alamayana beyan puanı yazma</label></section>'}
+ function hoText(c){return ['♠','♥','♦','♣'][Math.floor(c/5)%4]+['J','Q','K','10','A'][c%5]}
+ function hoCard(c,click=false,disabled=false){const s=['♠','♥','♦','♣'][Math.floor(c/5)%4],r=['J','Q','K','10','A'][c%5];return `<button type="button" class="playing-card ${s==='♥'||s==='♦'?'red':''}" ${click?'data-card="'+c+'"':''} ${disabled?'disabled':''} aria-label="${r} ${s}">${faceMarkup(r,s)}</button>`}
+ // After taking the burial all 30 cards are in the hand. Only selected cards enter the draft tray.
+@@ -1273,21 +1378,21 @@ function bindHoBid(){
+  form.onsubmit=e=>{e.preventDefault();const g=room?.game;if(hoBidKey(room)!==key||busy)return;if(!validHoBid(input.value,g)){const error=$('hoBidError');error.textContent='En az '+Math.max(g.rules.minBid,g.bid+g.rules.step)+'; '+g.rules.step+' puanlık artışlarla teklif ver.';error.hidden=false;input.focus();return;}play({kind:'bid',value:Number(input.value)});};
+ }
+ function hoControls(g){const your=g.turn===room.seat;let ctrl='';
+- if(g.phase==='prebid'){const ready=g.calcReady[room.seat];return '<div class="ho-ready-panel"><strong>İhale öncesi el hesabı</strong><span>'+g.calcReady.filter(Boolean).length+' / '+g.calcReady.length+' hazır</span><button class="primary wide" id="hoCalculate" '+(ready?'disabled':'')+'>'+(ready?'✓ HAZIRSIN · Diğerlerini bekle':'HESAPLA')+'</button></div>'+cardHand(g);}
++ if(g.phase==='prebid'){const ready=g.calcReady[room.seat];return '<div class="ho-ready-panel"><strong>İhale öncesi el hesabı</strong><button class="primary wide" id="hoCalculate" '+(ready?'disabled':'')+'>'+(ready?'✓ HAZIRSIN · Diğerlerini bekle':'HESAPLA')+'</button></div>'+cardHand(g);}
+ 
+  
+  if(g.phase==='bid-confirm')ctrl=your?'<div class="notice">En yüksek teklif senin: <strong>'+g.bid+'</strong>. İhaleyi kesinleştir.</div><button class="primary wide" id="hoConfirmBid">✓ TAMAM · '+g.bid+'</button>':'<div class="notice">'+esc(room.seats[g.bidder]?.name||'İhale sahibi')+' '+g.bid+' teklifini kesinleştiriyor.</div>';
+- if(g.phase==='start-confirm'){const ready=g.startReady?.[room.seat];ctrl='<div class="ho-ready-panel"><strong>İhale '+g.bid+' ile tamamlandı.</strong><span>'+g.startReady.filter(Boolean).length+' / '+g.startReady.length+' oyuncu hazır</span><button class="primary wide" id="hoBegin" '+(ready?'disabled':'')+'>'+(ready?'✓ HAZIRSIN':'BAŞLA')+'</button></div>';}
++ if(g.phase==='start-confirm'){const ready=g.startReady?.[room.seat];ctrl='<div class="ho-ready-panel"><strong>İhale '+g.bid+' ile tamamlandı.</strong><button class="primary wide" id="hoBegin" '+(ready?'disabled':'')+'>'+(ready?'✓ HAZIRSIN':'BAŞLA')+'</button></div>';}
+  if(g.phase==='bury-take')ctrl=your?'<p class="notice">Gömü açıldı. Masanın ortasındaki GÖMÜ düğmesine dokunarak kendi alanına al.</p>':'<p class="notice">İhale sahibi gömüyü alıp yeniden hesaplayacak.</p>';
+  if(your&&g.phase==='bury-select')return '<div class="ho-ready-panel"><strong>Gömü eline katıldı · 30 kâğıt</strong><button class="primary wide" id="hoRecalculate">YENİDEN HESAPLA</button></div>';
+- if(your&&g.phase==='trump')ctrl='<label>Kozunu seç</label><div class="row wrap">'+['♠ Maça','♥ Kupa','♦ Karo','♣ Sinek'].map((v,i)=>'<button class="secondary grow" data-trump="'+i+'">'+v+'</button>').join('')+'</div>';
++ if(your&&g.phase==='trump')ctrl='<div class="trump-choice-panel"><strong class="gold-trump-prompt">KOZUNU SEÇ</strong><div class="trump-choice-buttons">'+['♠ Maça','♥ Kupa','♦ Karo','♣ Sinek'].map((v,i)=>'<button class="secondary grow" data-trump="'+i+'">'+v+'</button>').join('')+'</div></div>';
+  if(your&&g.phase==='ready')ctrl='<button class="primary wide" id="hoBegin">BAŞLA</button>';
+  if(g.phase==='meld'){let own=g.meldDetails[room.seat];ctrl='<div class="notice">Beyan: '+(g.meldPoints[room.seat]??0)+' puan'+(own.length?' · '+own.map(x=>esc(x.name)+' '+x.points).join(' / '):'')+'</div>'+(your?'<button class="primary" id="hoDeclare">Beyanı onayla</button>':'')}
+  if(g.phase==='play'&&your&&g.won.every(n=>n===0)&&!g.trick.length&&g.bidder===room.seat)ctrl='<p class="notice">İlk kâğıdına tek dokunarak oyunu başlat. Grubu büyütmek için başlığına çift dokun.</p>';
+  return g.phase==='play'?cardHand(g):ctrl+cardHand(g)+(g.phase==='start-confirm'?'':'<p class="muted">'+(your?'Sıra sende.':'Diğer oyuncunun hamlesi bekleniyor.')+'</p>')}
+ function hoScorePanel(g,own){let r=g?.rules||room.rules||{};return `<section class="panel stack"><h3>HOŞKİN · ${r.teams?'Eşli':'Eşsiz'}</h3><p class="muted">İhale ${r.minBid} · Artış ${r.step} · Hedef ${r.target} · ${r.follow==='free'?'Serbest oyun':r.follow==='follow'?'Renk ve koz':'Koz büyütme'}</p>${g?`<table class="stats"><thead><tr><th>Oyuncu</th><th>Beyan</th><th>Kart</th><th>El</th><th>Toplam</th></tr></thead><tbody>${room.seats.map((m,i)=>`<tr><td>${esc(m?.name||'Boş')}${r.teams?' · T'+(i%2+1):''}</td><td>${g.meldPoints[i]??'—'}</td><td>${g.cardPoints[i]}</td><td>${g.delta?.[i]??'—'}</td><td>${room.scores[i]}</td></tr>`).join('')}</tbody></table>${g.matchWinner!==undefined?hoFinalRanking(g):''}${own&&g.phase==='done'?'<button class="secondary" id="hoAdjust">El puanını düzelt</button>':''}`:'<p class="muted">Kurallar masa kurulurken belirlendi.</p>'}</section>`}
+ function hoAdjustDialog(){let g=room.game;dialog('<h2>El puanını düzelt</h2><form class="stack" id="hoAdjustForm">'+room.seats.map((m,i)=>'<label for="hoScore'+i+'">'+esc(m?.name||'Koltuk '+(i+1))+'</label><input type="number" id="hoScore'+i+'" min="-20000" max="20000" value="'+g.delta[i]+'" required>').join('')+'<p class="muted">Eşli oyunda eşlerin puanı aynı olmalıdır. Değişiklik tüm oyunculara yansır.</p><button class="primary">Kaydet</button><button type="button" class="subtle" id="cancelAdjustment">Vazgeç</button></form>');bind('cancelAdjustment',closeDialog);$('hoAdjustForm').onsubmit=async e=>{e.preventDefault();if(await doAction('ho-adjust',{delta:room.seats.map((_,i)=>+$('hoScore'+i).value)}))closeDialog()}}
+-function gate(message='',mode='login'){setSalonScreen(false);$('gameMelody').pause();document.body.classList.remove('gaming','chat-room-active');$('clubMenu').hidden=true;clearInterval(socialTimer);
++function gate(message='',mode='login'){if($('tableInviteNotice'))$('tableInviteNotice').hidden=true;setSalonScreen(false);$('gameMelody').pause();document.body.classList.remove('gaming','chat-room-active');$('clubMenu').hidden=true;clearInterval(socialTimer);
+  clearInterval(lobbyTimer);room=null;syncTableMusic();syncGameMelody();document.querySelector('nav.bottom')?.remove();$('admin').hidden=!management;$('admin').onclick=adminPanel;
+  let pending=membership?.status==='pending',closed=['removed','rejected'].includes(membership?.status);
+  app.innerHTML=`<section class="hero"><div class="eyebrow">Özel oyun kulübü</div><h1>${esc(clubTitle)}</h1><p class="muted">Arkadaşlarınla oyun oyna, sohbet et.</p></section>
+@@ -1378,7 +1483,7 @@ function turnSettings(own){
+  const table=['classic','okey','batak','hoskin'].includes(room.type),p=room.turnProposal;
+  const current=p?.seconds??(room.rules?.timed?room.rules.seconds:table?15:0);
+  const options=table?Array.from({length:51},(_,i)=>i+10):[0,10,20,30,60,120];
+- return '<div class="notice stack turn-settings"><strong>'+(table?(['classic','okey'].includes(room.type)?'Taş atma süresi':'Kâğıt atma süresi'):'Hamle süresi')+': '+(current?current+' saniye':'Sınırsız')+'</strong>'+(own?'<div class="row"><select aria-label="Hamle süresi" id="turnSeconds">'+options.map(n=>'<option value="'+n+'" '+(n===current?'selected':'')+'>'+(n?n+' sn':'Sınırsız')+'</option>').join('')+'</select><button class="secondary" id="turnPropose">'+(table?'Kaydet':'Öner')+'</button></div>':'')+(p&&room.seat!==null&&!p.approved.includes(room.me)?'<div class="row"><button id="turnYes" class="primary">Onayla</button><button id="turnNo" class="secondary">Reddet</button></div>':'')+'</div>';
++ return '<div class="notice stack turn-settings"><strong>'+'Oyun süreleri'+': '+(current?current+' saniye':'Sınırsız')+'</strong>'+(own?'<div class="row"><select aria-label="Hamle süresi" id="turnSeconds">'+options.map(n=>'<option value="'+n+'" '+(n===current?'selected':'')+'>'+(n?n+' sn':'Sınırsız')+'</option>').join('')+'</select><button class="secondary" id="turnPropose">'+(table?'Kaydet':'Öner')+'</button></div>':'')+(p&&room.seat!==null&&!p.approved.includes(room.me)?'<div class="row"><button id="turnYes" class="primary">Onayla</button><button id="turnNo" class="secondary">Reddet</button></div>':'')+'</div>';
+ }
+ function updateSeatCountdowns(){
+  const g=room?.game;const active=g&&g.phase!=='done'&&!['prebid','bid','bid-confirm','start-confirm','bury-take','bury-select'].includes(g.phase)&&!(['classic','okey'].includes(g.type)&&g.step==='draw')&&g.turnLimit&&g.turnStartedAt;
+@@ -1398,7 +1503,21 @@ function reactionChip(r){
+  const label=r.emoji==='🍵'?'Çay ısmarladı':r.emoji==='☕'?'Kahve ısmarladı':r.kind==='patakla'?'Patakla!':r.kind==='nudge'?'Bam bam! Hadi!':r.kind==='congrats'?(cheers.find(x=>x[0]===r.emoji)?.[1]||'Tebrikler'):'';
+  return '<span class="reaction-chip '+(r.kind==='patakla'?'patakla-chip':r.kind==='nudge'?'bam-chip':r.kind==='congrats'?'congrats-chip':'')+(r.target===room.me?' for-me':'')+'">'+esc(r.name)+(r.targetName?' → '+esc(r.targetName):'')+' '+esc(r.emoji)+(label?' '+label:'')+'</span>';
+ }
+-function bindSeatReactions(){document.querySelectorAll('[data-seat-reaction]').forEach(el=>{const show=()=>{if(tab==='table'&&room.type!=='chat'){tableMenuOpen=false;tableTarget=el.dataset.seatReaction;tablePanel='emoji';render()}else reactionDialog(el.dataset.seatReaction)};el.onclick=show;el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();show()}}})}
++function openPendingInvites(){
++ const data=socialData;if(!data)return friendsDialog();
++ const invites=data.invites.filter(i=>i.kind==='table'&&i.recipient===data.me&&i.status==='pending');
++ if(!invites.length)return friendsDialog();
++ dialog('<h2>Masa davetleri</h2><div class="stack">'+invites.map(i=>'<section class="panel stack"><strong>'+esc(i.label)+' seni davet ediyor</strong><p>'+esc(gameTitle(i.game))+'</p>'+(['accepted','declined','later'].map((answer,n)=>'<button class="'+(n===0?'primary':'secondary')+'" data-invite-answer="'+answer+'" data-invite-id="'+esc(i.id)+'">'+['Onayla','Reddet','Meşgulüm'][n]+'</button>').join(''))+'</section>').join('')+'<button class="subtle" id="inviteDismiss">Kapat</button></div>');
++ bind('inviteDismiss',closeDialog);dc.querySelectorAll('[data-invite-answer]').forEach(b=>b.onclick=async()=>{if(tableInviteAnswering)return;const i=invites.find(x=>x.id===b.dataset.inviteId);if(!i)return;tableInviteAnswering=true;dc.querySelectorAll('[data-invite-answer]').forEach(x=>x.disabled=true);try{if(await answerInvitation(i,b.dataset.inviteAnswer)){data.invites=data.invites.filter(x=>x.id!==i.id);closeDialog();tableInviteAnswering=false;showTableInvite(data);await refreshSocial()}}catch(e){error(e)}finally{tableInviteAnswering=false;dc.querySelectorAll('[data-invite-answer]').forEach(x=>x.disabled=false)}});
++}
++function seatProfileDialog(id){
++ const index=room.seats.findIndex(m=>m?.id===id),m=room.seats[index];if(!m)return;
++ const g=room.game,other=id!==room.me&&!m.bot&&m.online,photo=room.members.find(x=>x.id===id)||m;
++ dialog('<div class="stack seat-profile-dialog"><button class="profile-photo-button" id="seatPhoto" aria-label="Profil fotoğrafını büyüt">'+avatarMarkup(photo)+'</button><h2>'+esc(m.name)+'</h2><div class="profile-details"><p>GP: <b>'+formatGP(m.gp)+'</b></p><p>Oyun puanı: <b>'+(room.scores[index]??0)+'</b></p>'+(g?.type==='tavla'?'<p>Toplanan pul: '+(g.off?.[index]||0)+'/15</p>':Number.isInteger(g?.won?.[index])?'<p>Alınan el: '+g.won[index]+'</p>':'')+'</div>'+(other?'<button class="primary" id="profileMessage">Mesaj gönder</button><button class="secondary" id="profileEmoji">Emoji gönder</button><button class="secondary" id="profileVoice">Canlı sesli sohbet</button><small class="muted">Mesajlar masaya görünür. Canlı ses kaydedilmez.</small>':'')+'<button class="subtle" id="seatProfileClose">Kapat</button></div>');
++ bind('seatPhoto',()=>{$('seatPhoto').classList.toggle('zoomed');$('seatPhoto').setAttribute('aria-label',$('seatPhoto').classList.contains('zoomed')?'Profil fotoğrafını küçült':'Profil fotoğrafını büyüt')});bind('seatProfileClose',closeDialog);
++ const target=kind=>{closeDialog();tableMenuOpen=false;tableTarget=id;tablePanel=kind;render()};bind('profileMessage',()=>target('chat'));bind('profileEmoji',()=>target('emoji'));bind('profileVoice',()=>{closeDialog();toggleVoice()});
++}
++function bindSeatReactions(){document.querySelectorAll('[data-seat-reaction]').forEach(el=>{const show=()=>{if(tab==='table'&&room.type!=='chat')seatProfileDialog(el.dataset.seatReaction);else reactionDialog(el.dataset.seatReaction)};el.onclick=show;el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();show()}}})}
+ function reactionDialog(target=null){
+  const g=room.game,players=room.seats.filter(p=>p&&p.online&&!p.bot&&p.id!==room.me),lastOpen=[...(g?.soundEvents||[])].reverse().find(e=>e.kind==='open'),preferred=room.seats[g?.phase==='done'&&Number.isInteger(g.winner)?g.winner:lastOpen?.seat]?.id;
+  const jokePlayers=room.seat!==null&&g?room.seats.filter(p=>p&&p.online&&p.id!==room.me):[];
+@@ -1415,7 +1534,14 @@ function reactionDialog(target=null){
+  bind('bamBam',async()=>{if(await doAction('react',{kind:'nudge',emoji:'🥊'}))closeDialog()});
+ }
+ 
+-async function refreshSocial(){if(!access||socialBusy)return;socialBusy=true;const epoch=roomEpoch;try{const data=await req('social-list',{},false);if(epoch!==roomEpoch||!access)return;socialData=data;updateAnnouncementPreview();const count=data.invites.filter(i=>i.recipient===data.me&&i.status==='pending').length;const unread=countUnreadAnnouncements(data);$('clubMenuLabel').textContent=count+unread?'MENÜ · '+(count+unread):'MENÜ';if(count>lastInviteCount){toast('Yeni davetin var. Menü → Davet et → Üyelerden davet et.');if(!data.dnd&&navigator.vibrate)navigator.vibrate(120)}lastInviteCount=count;}catch(e){if(e.status===403&&access&&epoch===roomEpoch)await lockAccess(e.message)}finally{socialBusy=false}}
++function notifyTableAnswers(before,after){
++ if(!before)return;
++ const prior=new Map(before.invites.filter(i=>i.kind==='table'&&i.sender===before.me).map(i=>[i.id,i.status]));
++ for(const i of after.invites.filter(i=>i.kind==='table'&&i.sender===after.me&&i.status!=='pending')){
++  if(prior.get(i.id)==='pending'){const u=after.users.find(x=>x.id===i.recipient);toast((u?.label||'Arkadaşın')+' · '+(tableInviteStatus[i.status]||'Yanıtladı'))}
++ }
++}
++async function refreshSocial(){if(!access||socialBusy)return;socialBusy=true;const epoch=roomEpoch;try{const data=await req('social-list',{},false);if(epoch!==roomEpoch||!access)return;notifyTableAnswers(socialData,data);socialData=data;showTableInvite(data);updateAnnouncementPreview();const count=data.invites.filter(i=>i.recipient===data.me&&i.status==='pending').length;const unread=countUnreadAnnouncements(data);$('clubMenuLabel').textContent=count+unread?'MENÜ · '+(count+unread):'MENÜ';if(count>lastInviteCount){toast('Yeni davetin var. Görüntülemek için dokun.',openPendingInvites);if(!data.dnd&&navigator.vibrate)navigator.vibrate(120)}lastInviteCount=count;}catch(e){if(e.status===403&&access&&epoch===roomEpoch)await lockAccess(e.message)}finally{socialBusy=false}}
+ const REPORT_REASONS={unknown:'Tanımıyorum / üyeliği kontrol edilsin',harassment:'Rahatsız edici davranış',abuse:'Hakaret / kötüye kullanım',other:'Diğer'};
+ function reportDialog(label,target){
+  dialog('<h2>Üyeyi şikâyet et</h2><form id="reportForm" class="stack"><p><strong>'+esc(label)+'</strong></p><p class="muted">Bildirim yalnız yetkili yöneticilere gider. Kişi otomatik çıkarılmaz; yönetici önce inceleme yapar.</p><label for="reportReason">Neden</label><select id="reportReason">'+Object.entries(REPORT_REASONS).map(([k,v])=>'<option value="'+k+'">'+esc(v)+'</option>').join('')+'</select><label for="reportDetails">Açıklama (isteğe bağlı)</label><textarea id="reportDetails" maxlength="350" rows="3" placeholder="Ne oldu?"></textarea><button class="danger">Şikâyeti gönder</button><button type="button" class="subtle" id="cancelReport">Vazgeç</button><div id="reportError" class="error"></div></form>');
+@@ -1498,8 +1624,8 @@ async function friendsDialog(){try{socialData=await req('social-list',{},false)}
+  dc.querySelectorAll('[data-report-id]').forEach(b=>b.onclick=()=>{const u=data.users.find(x=>x.id===b.dataset.reportId);if(u)reportDialog(u.label,{to:u.id})});
+  dc.querySelectorAll('[data-to]').forEach(b=>b.onclick=async()=>{b.disabled=true;try{await req('social-send',{to:b.dataset.to,kind:b.dataset.kind,game:$('inviteGame').value},false);toast('Davet gönderildi.')}catch(e){error(e)}finally{b.disabled=false}});
+  const status={pending:'Yanıt bekleniyor',accepted:'Varım',declined:'Müsait değilim',later:'Sonra'};
+- $('inviteList').innerHTML=data.invites.map(i=>{let incoming=i.recipient===data.me,other=incoming?i.label:data.users.find(u=>u.id===i.recipient)?.label||'Üye';let html='<div class="grant-row"><strong>'+esc(other)+' · '+inviteName(i)+'</strong><small class="muted">'+(i.game&&i.kind==='game'?gameTitle(i.game)+' · ':'')+(incoming?'Gelen':'Gönderilen')+' · '+status[i.status]+'</small>';if(incoming&&i.status==='pending')html+='<div class="row wrap">'+[['accepted','Varım'],['later','Sonra'],['declined','Müsait değilim']].map(([v,t])=>'<button class="secondary" data-answer="'+v+'" data-invite="'+i.id+'">'+t+'</button>').join('')+'</div>';if(i.status==='accepted'&&i.room_id)html+='<button class="primary" data-enter="'+esc(i.room_id)+'">Odaya katıl</button>';if(i.status==='accepted'&&i.kind==='game'&&!i.room_id&&!incoming)html+='<button class="secondary" data-newgame="'+esc(i.game||'batak')+'">Masa aç</button>';return html+'</div>'}).join('')||'<p class="muted">Henüz davet yok.</p>';
+- dc.querySelectorAll('[data-answer]').forEach(b=>b.onclick=async()=>{try{const v=await req('social-answer',{invite:b.dataset.invite,answer:b.dataset.answer},false);if(v.roomId){await switchRoom(v.roomId)}else await friendsDialog()}catch(e){error(e)}});
++ $('inviteList').innerHTML=data.invites.map(i=>{let incoming=i.recipient===data.me,other=incoming?i.label:data.users.find(u=>u.id===i.recipient)?.label||'Üye';let html='<div class="grant-row"><strong>'+esc(other)+' · '+inviteName(i)+'</strong><small class="muted">'+(i.game&&i.kind==='game'?gameTitle(i.game)+' · ':'')+(incoming?'Gelen':'Gönderilen')+' · '+status[i.status]+'</small>';if(incoming&&i.status==='pending')html+='<div class="row wrap">'+[['accepted','Onayla'],['later','Meşgulüm'],['declined','Reddet']].map(([v,t])=>'<button class="secondary" data-answer="'+v+'" data-invite="'+i.id+'">'+t+'</button>').join('')+'</div>';if(i.status==='accepted'&&i.room_id)html+='<button class="primary" data-enter="'+esc(i.room_id)+'">Odaya katıl</button>';if(i.status==='accepted'&&i.kind==='game'&&!i.room_id&&!incoming)html+='<button class="secondary" data-newgame="'+esc(i.game||'batak')+'">Masa aç</button>';return html+'</div>'}).join('')||'<p class="muted">Henüz davet yok.</p>';
++ dc.querySelectorAll('[data-answer]').forEach(b=>b.onclick=async()=>{try{const invite=data.invites.find(i=>i.id===b.dataset.invite);if(invite&&await answerInvitation(invite,b.dataset.answer)){if(b.dataset.answer!=='accepted'||!invite.room_id)await friendsDialog();await refreshSocial()}}catch(e){error(e)}});
+  dc.querySelectorAll('[data-enter]').forEach(b=>b.onclick=()=>switchRoom(b.dataset.enter));dc.querySelectorAll('[data-newgame]').forEach(b=>b.onclick=async()=>{if(await exitForSwitch())createDialog(b.dataset.newgame)});
+  };
+  const search=$('friendSearch');draw();search.oninput=draw;bind('findMemberNumber',async()=>{const q=search.value.trim();if(!/^[0-9]{4,8}$/.test(q)){toast('4–8 rakamlı üye numarasını yaz.');return}try{const found=await req('social-list',{number:q},false);if($('friendSearch')!==search||search.value.trim()!==q)return;for(const u of found.users){const i=data.users.findIndex(x=>x.id===u.id);if(i>=0)data.users[i]=u;else data.users.push(u)}draw()}catch(e){error(e)}});$('dndToggle').onchange=async()=>{try{await req('social-dnd',{enabled:$('dndToggle').checked},false)}catch(e){error(e)}};bind('friendsRefresh',friendsDialog);bind('friendsClose',closeDialog);
+@@ -1523,6 +1649,7 @@ function toggleMusicMute(){
+  if(tableMusicMode()){if(nativeSharedPaused){resumeNativeAudio();return}if(gameBgVolume===0){tableMusicMuted=false;setMusicVolume(Math.round((lastMusicVolume||.16)*100))}else tableMusicMuted=!tableMusicMuted;syncTableMusic();syncMusicVolumeControls();updateTableMusicUI();return}
+  if(gameBgVolume>0){lastMusicVolume=gameBgVolume;setMusicVolume(0)}else setMusicVolume(Math.round((lastMusicVolume||.16)*100));
+ }
++function stopListeningMusic(){if(tableMusicMode()){tableMusicMuted=true;stopSharedPlayback();updateTableMusicUI();syncMusicUi()}else{releaseMusic();setGameBgMode('off');musicMessage='Durduruldu';syncMusicUi()}toast('Müzik durduruldu.')}
+ function musicModeMarkup(){
+  if(!room)return '';
+  const shared=room.tableMusic,table=tableMusicMode(),controls=room.seat!==null||room.type==='chat';
+@@ -1597,10 +1724,10 @@ async function chooseTableTrack(data){
+  try{await req('table-music-play',data);closeDialog();return true}catch(e){error(e);return false}
+ }
+ function turkuBoxDialog(){
+- dialog('<section class="tb music-library"><div class="tb-head"><div><h2>♫ MÜZİK KUTUSU</h2><p class="muted">Oyun oynarken veya salondayken dinle</p></div><button class="subtle" id="tbClose">Kapat ×</button></div>'+musicModeMarkup()+'<div class="tb-now"><div><strong id="tbNowTitle">'+esc(musicName)+'</strong><small id="tbNowStatus">'+esc(musicMessage||'Müzik hazır')+'</small></div><button class="secondary" id="tbNowPlay">'+(turkuLoading||musicSourceOpen()||musicUrl&&!$('musicPlayer').paused?'MÜZİK KAPAT':'▶ MÜZİK AÇ')+'</button></div>'+musicVolumeMarkup('tbVolume')+'<label for="tbSearch">Sanatçı veya parça ara</label><input id="tbSearch" type="search" placeholder="Örn. Barış Manço, Ötme Bülbül" maxlength="100" autocomplete="off"><div class="music-filters">'+tbCategories.map(([k,t])=>'<button class="'+(k===tbCategory?'primary':'secondary')+'" data-music-filter="'+k+'" aria-pressed="'+(k===tbCategory)+'">'+t+'</button>').join('')+'</div><div class="row wrap"><button class="primary grow" id="tbPlayAll" hidden>▶ Sırayla çal</button><button class="secondary grow" id="tbShuffle" hidden>⤨ Karışık çal</button></div><p class="muted" id="tbCount">'+(access?'Liste yükleniyor…':'Arşiv için üye girişi yap.')+'</p><div id="tbList" class="tb-list"></div><div class="row wrap" id="tbPaging" hidden><button class="subtle" id="tbPrev">Önceki</button><span id="tbPage"></span><button class="subtle" id="tbNext">Sonraki</button></div>'+
++ dialog('<section class="tb music-library"><div class="tb-head"><div><h2>♫ MÜZİK KUTUSU</h2><p class="muted">Oyun oynarken veya salondayken dinle</p></div><button class="subtle" id="tbClose">Kapat ×</button></div>'+musicModeMarkup()+'<div class="tb-now"><div><strong id="tbNowTitle">'+esc(musicName)+'</strong><small id="tbNowStatus">'+esc(musicMessage||'Müzik hazır')+'</small></div><button class="secondary" id="tbNowPlay">'+(turkuLoading||musicSourceOpen()||musicUrl&&!$('musicPlayer').paused?'MÜZİK KAPAT':'▶ MÜZİK AÇ')+'</button><button class="secondary" id="tbStop">■ Durdur</button></div>'+musicVolumeMarkup('tbVolume')+'<label for="tbSearch">Sanatçı veya parça ara</label><input id="tbSearch" type="search" placeholder="Örn. Barış Manço, Ötme Bülbül" maxlength="100" autocomplete="off"><div class="music-filters">'+tbCategories.map(([k,t])=>'<button class="'+(k===tbCategory?'primary':'secondary')+'" data-music-filter="'+k+'" aria-pressed="'+(k===tbCategory)+'">'+t+'</button>').join('')+'</div><div class="row wrap"><button class="primary grow" id="tbPlayAll" hidden>▶ Sırayla çal</button><button class="secondary grow" id="tbShuffle" hidden>⤨ Karışık çal</button></div><p class="muted" id="tbCount">'+(access?'Liste yükleniyor…':'Arşiv için üye girişi yap.')+'</p><div id="tbList" class="tb-list"></div><div class="row wrap" id="tbPaging" hidden><button class="subtle" id="tbPrev">Önceki</button><span id="tbPage"></span><button class="subtle" id="tbNext">Sonraki</button></div>'+
+  (access?'<details class="tb-add" id="tbAdd"><summary>+ Müzik yükle / sürükle bırak</summary><form id="tbUploadForm" class="stack"><label for="tbCategory">Kategori</label><select id="tbCategory"><option value="song">Şarkılar</option><option value="folk">Türküler</option><option value="mixed">Karışık / diğer</option></select><label id="tbDrop" class="music-drop" for="tbFile">MP3 veya ses dosyalarını buraya bırak ya da seç</label><input id="tbFile" type="file" accept="audio/*,.mp3,.m4a,.wav,.ogg,.flac,.webm" multiple><small id="tbChosen" class="muted">Her dosya en fazla 15 MB</small><label class="check-line"><input id="tbRights" type="checkbox" required> Kendi kaydım veya paylaşım iznim var.</label><button class="primary" type="submit">Seçilenleri arşive yükle</button><p id="tbUploadStatus" role="status" class="muted"></p></form></details><details class="tb-add"><summary>+ Bağlantı ekle</summary><form id="tbLinkForm" class="stack"><label for="tbLinkTitle">Sanatçı – parça adı</label><input id="tbLinkTitle" required maxlength="120"><label for="tbLink">Müzik bağlantısı</label><input id="tbLink" type="url" required maxlength="600"><label for="tbLinkCategory">Kategori</label><select id="tbLinkCategory"><option value="mixed">Karışık / diğer</option><option value="song">Şarkılar</option><option value="folk">Türküler</option></select><button class="primary" type="submit">Kaydet</button></form></details>':'')+
+  '<div class="row wrap"><button class="secondary grow" id="tbYoutubeHome">YouTube Müzik kutusu</button><button class="subtle grow" id="tbOtherSettings">Radyo ve diğer kaynaklar</button></div><small class="muted">Arşivdeki dosyalar oyunlar arasında kesilmez. Müzik kişisel olarak çalar.</small></section>');
+- bind('tbClose',closeDialog);bind('tbNowPlay',()=>tableMusicMode()?tableListenToggle():toggleMusic());updateTableMusicUI();bind('tbYoutubeHome',youtubeOptionsDialog);bind('tbOtherSettings',musicDialog);
++ bind('tbClose',closeDialog);bind('tbStop',stopListeningMusic);bind('tbNowPlay',()=>tableMusicMode()?tableListenToggle():toggleMusic());updateTableMusicUI();bind('tbYoutubeHome',youtubeOptionsDialog);bind('tbOtherSettings',musicDialog);
+  $('tbSearch').oninput=()=>{clearTimeout(tbTimer);if(access)tbTimer=setTimeout(()=>refreshTurkuList(0),180)};
+  dc.querySelectorAll('[data-music-filter]').forEach(b=>b.onclick=()=>{tbCategory=b.dataset.musicFilter;dc.querySelectorAll('[data-music-filter]').forEach(x=>{x.className=x.dataset.musicFilter===tbCategory?'primary':'secondary';x.setAttribute('aria-pressed',String(x.dataset.musicFilter===tbCategory))});if(access)refreshTurkuList(0)});
+  if(!access)return;
+diff --git a/worker/scene-motion.js b/worker/scene-motion.js
+index d4ed157..a42a664 100644
+--- a/worker/scene-motion.js
++++ b/worker/scene-motion.js
+@@ -197,14 +197,7 @@ function applySceneMotion(next,tab){
+  if(['hoskin','batak'].includes(g.type))events.filter(e=>e.kind==='bid'&&!e.pass).forEach((e,i)=>sceneHoBid(e,g,i*220));
+  if(g.type==='tavla'){
+   if(events.some(e=>e.kind==='roll'))sceneRollDice();
+-  if(old&&['move','quick','undo'].includes(event.kind)){
+-   const changes=changedCheckerPoints(old,g,event.seat);
+-   const source=changes.from[0]===-1?sceneVisible('.tavla-bar-pile.bg-source')||sceneSeat(event.seat):sceneVisible('[data-bg-point="'+changes.from[0]+'"]');
+-   for(const n of changes.to){
+-    const target=n===24?sceneVisible(event.seat===next.seat?'.my-trough .tavla-checker:last-child':'.opponent-trough .tavla-checker:last-child'):sceneVisible('[data-bg-point="'+n+'"] .tavla-checker:last-child');
+-    sceneFly(target,source||sceneSeat(event.seat),390);
+-   }
+-  }
++  // Server-confirmed checker positions render immediately (including undo and bearing off).
+  }else if(['okey','classic'].includes(g.type)){
+   for(const e of events.filter(x=>x.kind==='discard'||x.kind==='finish'||x.kind==='return')){
+    sceneFly(sceneVisible('[data-discard-seat="'+e.seat+'"] .pile-face'),sceneSeat(e.seat),320);
+diff --git a/worker/server.js b/worker/server.js
+index 1f6bd5b..b48733c 100644
+--- a/worker/server.js
++++ b/worker/server.js
+@@ -41,7 +41,7 @@ function gameGPDistribution(outcomes,amount){
+  if(!winners.length||!losers.length||!validGP(amount))return outcomes.map(()=>0);
+  const pool=losers.length*amount;return outcomes.map((x,i)=>x==='loss'?-amount:x==='win'?Math.floor(pool/winners.length)+(winners.indexOf(i)<pool%winners.length?1:0):0);
+ }
+-function view(r,m){const photo=x=>r.avatarMap?.get(x.principal)||null;return {id:r.id,name:r.name,type:r.type,rules:r.rules,owner:r.owner,me:m.id,seat:m.seat,memberName:m.name,gp:gpFor(r,m),gpStake:r.gpStake??DEFAULT_GP_GAME,okeyStart:r.okeyStart??32,batakHands:r.batakHands??9,okeyHands:r.okeyHands??9,pointsProposal:r.pointsProposal||null,tableMusic:r.tableMusic||null,serverNow:now(),members:r.members.filter(x=>!x.left).map(x=>({id:x.id,name:x.name,gp:gpFor(r,x),avatar:photo(x),seat:x.seat,online:active(x),voice:active(x)&&x.voice===true,joined:x.joined||null,voiceMs:(x.voiceTotal||0)+(active(x)&&x.voice&&x.voiceSince?now()-x.voiceSince:0),speechMs:x.speechMs||0})),seats:r.seats.map((id,i)=>{let x=r.members.find(m=>m.id===id);return active(x)?{id:x.id,name:x.name,gp:gpFor(r,x),avatar:photo(x),online:true,voice:x.voice===true}:r.autoBots&&r.game?{id:'robot-'+i,name:'Robot '+(i+1),online:true,bot:true,voice:false}:x&&!x.left?{id:x.id,name:x.name,online:false,voice:false}:null}),autoBots:!!r.autoBots,turnProposal:r.turnProposal||null,created:r.created||null,privateRoom:!!r.allowed,joined:m.joined||null,reactions:(r.reactions||[]).filter(x=>x.at>now()-6000),scores:r.scores,chat:r.chat.slice(-60).filter(x=>!x.file).map(({readers,...message})=>message),game:publicGame(r.game,m.seat??-1),revision:r.revision,signals:r.signals.filter(x=>m.voice&&x.to===m.id&&x.at>now()-120000&&r.members.some(p=>p.id===x.from&&active(p)&&p.voice))}}
++function view(r,m){const photo=x=>r.avatarMap?.get(x.principal)||null;return {id:r.id,name:r.name,type:r.type,rules:r.rules,owner:r.owner,me:m.id,seat:m.seat,memberName:m.name,gp:gpFor(r,m),gpStake:r.gpStake??DEFAULT_GP_GAME,okeyStart:r.okeyStart??32,batakHands:r.batakHands??9,okeyHands:r.okeyHands??9,pointsProposal:r.pointsProposal||null,tableMusic:r.tableMusic||null,serverNow:now(),members:r.members.filter(x=>!x.left).map(x=>({id:x.id,name:x.name,gp:gpFor(r,x),avatar:photo(x),seat:x.seat,online:active(x),voice:active(x)&&x.voice===true,listening:active(x)&&(x.voice===true||x.listening===true),joined:x.joined||null,voiceMs:(x.voiceTotal||0)+(active(x)&&x.voice&&x.voiceSince?now()-x.voiceSince:0),speechMs:x.speechMs||0})),seats:r.seats.map((id,i)=>{let x=r.members.find(m=>m.id===id);return active(x)?{id:x.id,name:x.name,gp:gpFor(r,x),avatar:photo(x),online:true,voice:x.voice===true}:r.autoBots&&r.game?{id:'robot-'+i,name:'Robot '+(i+1),online:true,bot:true,voice:false}:x&&!x.left?{id:x.id,name:x.name,online:false,voice:false}:null}),autoBots:!!r.autoBots,turnProposal:r.turnProposal||null,created:r.created||null,privateRoom:!!r.allowed,joined:m.joined||null,reactions:(r.reactions||[]).filter(x=>x.at>now()-6000),scores:r.scores,chat:r.chat.slice(-60).filter(x=>!x.file).map(({readers,...message})=>message),game:publicGame(r.game,m.seat??-1),revision:r.revision,signals:r.signals.filter(x=>(m.voice||m.listening)&&x.to===m.id&&x.at>now()-120000&&r.members.some(p=>p.id===x.from&&active(p)&&(p.voice||p.listening)&&(m.voice||p.voice)))}}
+ function normalizeHoskinRoom(r){
+  if(r.type!=='hoskin')return false;
+  let changed=false;
+@@ -62,7 +62,7 @@ async function loadAvatars(db,r){
+  const rows=keys.length?(await db.prepare('SELECT key,value FROM club_settings WHERE key IN ('+keys.map(()=>'?').join(',')+')').bind(...keys).all()).results:[];
+  Object.defineProperty(r,'avatarMap',{value:new Map(rows.map(x=>[x.key.slice(7),x.value])),configurable:true});
+ }
+-async function refreshMembers(db,r){await loadAvatars(db,r);await loadGP(db,r);let ids=[...new Set(r.members.filter(x=>!x.left&&x.principal?.startsWith('guest:')).map(x=>x.principal.slice(6)))];let valid=new Set();if(ids.length){let res=await db.prepare('SELECT id FROM access_grants WHERE id IN ('+ids.map(()=>'?').join(',')+") AND member_state='active' AND revoked_at IS NULL AND expires>?").bind(...ids,now()).all();valid=new Set(res.results.map(x=>x.id))}let changed=false;for(let m of r.members){if(m.left)continue;let blocked=!m.principal||m.principal.startsWith('guest:')&&!valid.has(m.principal.slice(6));if(Boolean(m.accessBlocked)!==blocked){m.accessBlocked=blocked;if(blocked)m.voice=false;changed=true}}return changed}
++async function refreshMembers(db,r){await loadAvatars(db,r);await loadGP(db,r);let ids=[...new Set(r.members.filter(x=>!x.left&&x.principal?.startsWith('guest:')).map(x=>x.principal.slice(6)))];let valid=new Set();if(ids.length){let res=await db.prepare('SELECT id FROM access_grants WHERE id IN ('+ids.map(()=>'?').join(',')+") AND member_state='active' AND revoked_at IS NULL AND expires>?").bind(...ids,now()).all();valid=new Set(res.results.map(x=>x.id))}let changed=false;for(let m of r.members){if(m.left)continue;let blocked=!m.principal||m.principal.startsWith('guest:')&&!valid.has(m.principal.slice(6));if(Boolean(m.accessBlocked)!==blocked){m.accessBlocked=blocked;if(blocked){m.voice=false;m.listening=false;}changed=true}}return changed}
+ function member(r,token,principal){let x=r.members.find(m=>m.token===token&&m.principal===principal&&!m.left&&!m.accessBlocked);if(!x)fail('Masaya yeniden katılmalısın.',401);return x}
+ function joinRoom(r,name,role,principal){r.members=r.members.filter(m=>!m.left&&(m.seat!==null||active(m)));check(r.members.length<(r.type==='chat'?CHAT_LIMIT:24),r.type==='chat'?'Muhabbet odası dolu. Bir kişi ayrılınca tekrar deneyebilirsin.':'Masa dolu.');let seat=r.type==='chat'||role==='spectator'?null:r.seats.findIndex((id,i)=>vacant(r,i));if(seat===-1)seat=null;const m={id:random(8),token:random(24),name,seat,principal,joined:now(),seen:now(),voice:false,left:false};r.members.push(m);if(seat!==null){let old=r.members.find(x=>x.id===r.seats[seat]);if(old)old.seat=null;r.seats[seat]=m.id;}manage(r);return m}
+ function addChat(r,m,msg){r.chat.push({id:random(6),name:m.name,text:msg,at:now()});r.chat=r.chat.slice(-60)}
+@@ -202,11 +202,11 @@ async function socialAction(db,identity,a,act){
+   let eligible=to.startsWith('guest:')?await db.prepare("SELECT id FROM access_grants WHERE id=? AND member_state='active' AND revoked_at IS NULL AND expires>?").bind(to.slice(6),t).first():to.startsWith('owner:')?await db.prepare("SELECT owner_id FROM platform_owner WHERE id=1 AND 'owner:'||owner_id=?").bind(to).first():null;
+   check(eligible,'Üye bulunamadı.');let p=await db.prepare('SELECT dnd FROM club_presence WHERE principal=?').bind(to).first();check(!p?.dnd,'Bu üye rahatsız edilmek istemiyor.');
+   const sent=await db.prepare('SELECT COUNT(*) AS n FROM club_invites WHERE sender=? AND created>?').bind(me,t-60000).first();check(sent.n<10,'Bir dakika içinde çok fazla davet gönderdin.');
+-  const roomId=String(a.room||'');let dest=null;
+-  if(kind==='table'){const row=await db.prepare('SELECT state FROM rooms WHERE id=?').bind(roomId).first();check(row,'Masa bulunamadı.');const r=JSON.parse(row.state);check(!r.allowed&&r.type!=='chat'&&r.members.some(m=>m.principal===me&&active(m)),'Bu masaya davet gönderemezsin.');dest=r.id;}
+-  const game=['batak','okey','hoskin','classic','tavla'].includes(a.game)?a.game:null;
++  const roomId=String(a.room||'');let dest=null,tableGame=null;
++  if(kind==='table'){const row=await db.prepare('SELECT state FROM rooms WHERE id=?').bind(roomId).first();check(row,'Masa bulunamadı.');const r=JSON.parse(row.state);check(!r.allowed&&r.type!=='chat'&&r.members.some(m=>m.principal===me&&active(m)),'Bu masaya davet gönderemezsin.');dest=r.id;tableGame=r.type;}
++  const game=tableGame||(['batak','okey','hoskin','classic','tavla'].includes(a.game)?a.game:null);
+   const ins=await db.prepare("INSERT INTO club_invites (id,sender,recipient,label,kind,game,room_id,created,updated) SELECT ?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM club_invites WHERE sender=? AND recipient=? AND kind=? AND created>?)").bind(random(12),me,to,label,kind,game,dest,t,t,me,to,kind,t-30000).run();
+-  check(ins.meta.changes===1,'Aynı kişiye biraz önce davet gönderdin.');return {ok:true};
++  check(ins.meta.changes===1,'Aynı kişiye biraz önce davet gönderdin.');const invite=await db.prepare('SELECT id FROM club_invites WHERE sender=? AND recipient=? AND kind=? AND created=?').bind(me,to,kind,t).first();return {ok:true,inviteId:invite?.id};
+  }
+  if(act==='social-answer'){
+   const invitation=await db.prepare('SELECT * FROM club_invites WHERE id=? AND recipient=?').bind(String(a.invite||''),me).first();check(invitation&&invitation.status==='pending'&&invitation.created>t-86400000,'Davet artık geçerli değil.');
+@@ -217,6 +217,25 @@ async function socialAction(db,identity,a,act){
+    const r={id:dest,name:'Özel Muhabbet',type:'chat',allowed:[invitation.sender,me],created:t,rules:null,owner:null,members:[],seats:[null,null,null,null],scores:[0,0,0,0],chat:[],game:null,signals:[],revision:0};
+    await db.prepare('INSERT OR IGNORE INTO rooms (id,revision,state,updated) VALUES (?,0,?,0)').bind(dest,JSON.stringify(r)).run();
+   }
++  if(a.answer==='accepted'&&invitation.kind==='table'){
++   const claim=await db.prepare("UPDATE club_invites SET status='accepted',updated=? WHERE id=? AND recipient=? AND status='pending'").bind(t,invitation.id,me).run();
++   check(claim.meta.changes===1,'Davet zaten yanıtlandı.');
++   try{const joined=await mutate(db,dest,async r=>{
++    check(!r.allowed&&r.type!=='chat'&&r.members.some(m=>m.principal===invitation.sender&&active(m)),'Davet eden artık masada değil.');
++    let m=r.members.find(x=>x.principal===me&&!x.left&&(x.seat!==null||active(x)));
++    const seat=r.seats.findIndex((_,i)=>vacant(r,i));
++    if(m?.seat!==null&&m?.seat!==undefined&&r.seats[m.seat]===m.id){m.seen=now();}
++    else{
++     if(seat<0)fail('Masa dolu. Boş oyuncu koltuğu yok.',409);
++     if(m){m.seat=null;takeSeat(r,m,seat);m.seen=now();}
++     else m=joinRoom(r,label,'player',me);
++    }
++    manage(r);await loadAvatars(db,r);await loadGP(db,r);
++    return {value:rr=>({token:m.token,room:view(rr,m)})};
++   });
++   return {ok:true,roomId:dest,joined};
++   }catch(e){await db.prepare("UPDATE club_invites SET status='pending',updated=? WHERE id=? AND recipient=? AND status='accepted' AND updated=?").bind(t,invitation.id,me,t).run();throw e;}
++  }
+   const v=await db.prepare("UPDATE club_invites SET status=?,room_id=?,updated=? WHERE id=? AND recipient=? AND status='pending'").bind(a.answer,dest,t,invitation.id,me).run();check(v.meta.changes===1,'Davet zaten yanıtlandı.');return {ok:true,roomId:a.answer==='accepted'?dest:null};
+  }
+  fail('İşlem bulunamadı.',404)
+@@ -436,7 +455,7 @@ async function api(request,env,url){if(url.pathname==='/api/effects-upload')retu
+   return json(await mutate(env.DB,id,async r=>{if(r.allowed&&!r.allowed.includes(identity.principal))fail('Bu özel odaya davetli değilsin.',403);if(r.type==='chat'&&!r.members.some(m=>active(m))){r.members=[];r.chat=[];r.signals=[];r.owner=null}let existing=r.members.find(m=>m.principal===identity.principal&&!m.left&&(m.token===token||m.seat!==null||active(m)));if(existing){existing.seen=now();manage(r);return {value:rr=>({token:existing.token,room:view(rr,existing)})}}let m=joinRoom(r,name,a.role,identity.principal);await loadAvatars(env.DB,r);await loadGP(env.DB,r);return {value:rr=>({token:m.token,room:view(rr,m)})}}))
+  }
+  return json(await mutate(env.DB,id,async r=>{
+-  if(r.allowed&&!r.allowed.includes(identity.principal))fail('Bu özel odaya davetli değilsin.',403);let m=member(r,token,identity.principal);if(r.type==='chat'&&!['state','chat','leave','voice','signal','react','voice-metrics','music-share','table-music-play','table-music-stop'].includes(act))fail('Muhabbet odasında yalnızca sohbet edilebilir.',403);let heartbeat=now()-m.seen>20000;let oldOwner=r.owner;const paceChanged=a.pacedBots===true&&!r.pacedBots;if(paceChanged)r.pacedBots=true;
++  if(r.allowed&&!r.allowed.includes(identity.principal))fail('Bu özel odaya davetli değilsin.',403);let m=member(r,token,identity.principal);if(r.type==='chat'&&!['state','chat','leave','voice','voice-listen','signal','react','voice-metrics','music-share','table-music-play','table-music-stop'].includes(act))fail('Muhabbet odasında yalnızca sohbet edilebilir.',403);let heartbeat=now()-m.seen>20000;let oldOwner=r.owner;const paceChanged=a.pacedBots===true&&!r.pacedBots;if(paceChanged)r.pacedBots=true;
+   if(act==='state'){if(r.type==='chat'&&!active(m))fail('Muhabbet odasına yeniden katılmalısın.',401);if(heartbeat)m.seen=now();manage(r);let botsChanged=advanceBots(r);if(!heartbeat&&!botsChanged&&!paceChanged&&r.owner===oldOwner)return {readOnly:true,value:{room:view(r,m)}};m.seen=now();manage(r);return {value:rr=>({room:view(rr,m)})}}
+   m.seen=now();manage(r);r.signals=r.signals.filter(s=>s.at>now()-120000).slice(-240);
+   if(act==='chat'){let msg=clean(a.text,500);check(msg,'Mesaj boş.');addChat(r,m,censorText(msg))}
+@@ -456,7 +475,7 @@ async function api(request,env,url){if(url.pathname==='/api/effects-upload')retu
+   }
+   else if(act==='table-music-stop'){check(m.seat!==null||r.type==='chat','Masa müziğini yalnız oyuncular durdurabilir.');r.tableMusic=null;}
+   else if(act==='music-share'){const music=validatedMusic(a.provider,a.value);check(!m.lastMusic||now()-m.lastMusic>=5000,'Biraz bekle.');m.lastMusic=now();r.chat.push({id:random(6),name:m.name,text:'',at:now(),music});r.chat=r.chat.slice(-60)}
+-  else if(act==='leave'){if(m.seat!==null){r.seats[m.seat]=null;m.seat=null}m.left=true;m.voice=false;r.signals=r.signals.filter(s=>s.from!==m.id&&s.to!==m.id);if(r.type==='chat'&&!r.members.some(x=>active(x))){r.chat=[];r.signals=[];r.owner=null}manage(r);advanceBots(r);return {value:{left:true}}}
++  else if(act==='leave'){if(m.seat!==null){r.seats[m.seat]=null;m.seat=null}m.left=true;m.voice=false;m.listening=false;r.signals=r.signals.filter(s=>s.from!==m.id&&s.to!==m.id);if(r.type==='chat'&&!r.members.some(x=>active(x))){r.chat=[];r.signals=[];r.owner=null}manage(r);advanceBots(r);return {value:{left:true}}}
+   else if(act==='seat'){takeSeat(r,m,Number(a.seat));}
+   else if(act==='role'){check(r.owner===m.id,'Yönetici yetkisi gerekli.');let x=r.members.find(x=>x.id===a.member&&!x.left);check(x,'Katılımcı yok.');if(a.role==='spectator'){check(x.seat!==null,'Zaten seyirci.');r.seats[x.seat]=null;x.seat=null}else takeSeat(r,x,Number(a.seat));}
+   else if(act==='turn-propose'){check(r.owner===m.id&&(!r.game||r.game.phase==='done'),'Süreyi el başlamadan önce masa yöneticisi önerir.');const seconds=Number(a.seconds);check(timedTable(r)?validTurnSeconds(seconds):[0,10,20,30,60,120].includes(seconds),'Geçersiz süre.');r.turnProposal={seconds,approved:[m.id]};}
+@@ -518,8 +537,9 @@ if(r.type==='classic'&&(r.okeyStart??32)!==r.pointsProposal.initial){r.okeyStart
+  m.lastReaction=now();r.reactions=[...(r.reactions||[]).filter(x=>x.at>now()-6000),{id:random(6),from:m.id,name:m.name,emoji,kind,target,targetName,at:now()}].slice(-12);
+  }
+   else if(act==='voice-metrics'){check(m.voice,'Sesli sohbet açık değil.');let ms=Number(a.ms),since=m.lastMetric||m.voiceSince||now();check(Number.isFinite(ms)&&ms>=0,'Geçersiz süre.');m.speechMs=(m.speechMs||0)+Math.min(Math.round(ms),Math.max(0,now()-since),15000);m.lastMetric=now();}
+-  else if(act==='voice'){if(a.enabled===true&&!m.voice){m.voiceSince=now();m.lastMetric=now()}else if(a.enabled!==true&&m.voice){m.voiceTotal=(m.voiceTotal||0)+(m.voiceSince?now()-m.voiceSince:0);m.voiceSince=null;}m.voice=a.enabled===true;if(!m.voice)r.signals=r.signals.filter(s=>s.from!==m.id&&s.to!==m.id)}
+-  else if(act==='signal'){let recipient=r.members.find(x=>x.id===a.to&&!x.left);check(m.voice&&active(recipient)&&recipient.voice,'Sesli katılım kapalı.');check(['offer','answer','ice'].includes(a.kind),'Geçersiz sinyal.');check(JSON.stringify(a.data).length<12000,'Sinyal çok büyük.');r.signals.push({id:random(8),from:m.id,to:recipient.id,kind:a.kind,data:a.data,at:now()});}
++  else if(act==='voice'){if(a.enabled===true&&!m.voice){m.voiceSince=now();m.lastMetric=now()}else if(a.enabled!==true&&m.voice){m.voiceTotal=(m.voiceTotal||0)+(m.voiceSince?now()-m.voiceSince:0);m.voiceSince=null;}m.voice=a.enabled===true;m.listening=m.voice||a.listen===true;if(!m.listening)r.signals=r.signals.filter(s=>s.from!==m.id&&s.to!==m.id)}
++  else if(act==='voice-listen'){m.listening=a.enabled===true;if(!m.listening){if(m.voice){m.voiceTotal=(m.voiceTotal||0)+(m.voiceSince?now()-m.voiceSince:0);m.voiceSince=null}m.voice=false;r.signals=r.signals.filter(s=>s.from!==m.id&&s.to!==m.id)}}
++  else if(act==='signal'){let recipient=r.members.find(x=>x.id===a.to&&!x.left);check((m.voice||m.listening)&&active(recipient)&&(recipient.voice||recipient.listening)&&(m.voice||recipient.voice),'Sesli katılım kapalı.');check(['offer','answer','ice'].includes(a.kind),'Geçersiz sinyal.');check(JSON.stringify(a.data).length<12000,'Sinyal çok büyük.');r.signals.push({id:random(8),from:m.id,to:recipient.id,kind:a.kind,data:a.data,at:now()});}
+   else fail('İşlem bulunamadı.',404);
+   if(!r.pacedBots)advanceBots(r);return {value:rr=>({room:view(rr,m)})};
+  }));
+diff --git a/worker/styles.css b/worker/styles.css
+index ddcc8f6..cdcbe80 100644
+--- a/worker/styles.css
++++ b/worker/styles.css
+@@ -2442,3 +2442,82 @@ body.chat-room-active #chatExit {min-height:48px}
+ .member-number-panel {margin:10px 0}
+ .member-number-panel label {margin:0;font-weight:700}
+ .member-number {font-size:clamp(24px,8vw,36px);font-variant-numeric:tabular-nums;letter-spacing:.08em;color:#ffd37d;overflow-wrap:anywhere}
++/* V79: one compact navigation row; the table and its playable pieces get the width. */
++body.gaming .table-shell[data-game]{grid-template-columns: minmax(48px,auto) minmax(0,1fr);grid-template-areas:"left title" "surface surface";grid-template-rows:auto minmax(0,1fr);gap:4px;min-height:0}
++body.gaming .table-shell[data-game] .table-title{display:flex;justify-content:flex-end;align-items:center;gap:4px;min-height:36px}
++.table-shell .table-title button{min-height:36px;padding:5px 10px;font-size:12px;white-space:nowrap}
++body.gaming .table-shell[data-game] .table-left{width:fit-content;min-width:48px}
++body.gaming .table-shell[data-game] .table-left .rail-key{min-height:36px;flex-direction:row;gap:4px;padding:4px 7px}
++body.gaming .table-shell[data-game] .table-right{position:absolute;right:0;top:38px;display:block;z-index:16;width:0}
++body.gaming .table-shell[data-game] .right-flyout{top:0}
++body.gaming .table-shell[data-game] .menu-flyout{top:38px;max-height:calc(100dvh - 48px)}
++@media(orientation:landscape) and (max-height:580px){
++ body.gaming .table-shell[data-game]{grid-template-columns:90px minmax(0,1fr);grid-template-areas:"left surface" "title surface";grid-template-rows:auto 1fr;gap:3px}
++ body.gaming .table-shell[data-game] .table-title{align-self:start;flex-direction:column;align-items:stretch;gap:5px;justify-content:flex-start}
++ body.gaming .table-shell[data-game] .table-title button{white-space:normal;min-height:42px;font-size:12px}
++ body.gaming .table-shell[data-game] .table-left{width:100%}
++ body.gaming .table-shell[data-game] .table-right{top:0}
++}
++/* The brand is an underlay, never a separate row or a target for touches. */
++body.gaming .table-shell[data-game] .game-board .felt-brand{display:block!important;position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);width:max-content;max-width:98%;white-space:nowrap;z-index:0;pointer-events:none;font:bold clamp(14px,3.7vw,31px) Georgia,serif;letter-spacing:.07em;color:#f5deb68a;text-shadow:0 1px 2px #1b362e80;margin:0}
++body.gaming .table-shell[data-game] .felt-content{isolation:isolate}
++body.gaming .table-shell[data-game] .felt-content>:not(.felt-brand){position:relative;z-index:1}
++.table-shell .tavla-brand{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);white-space:nowrap;max-width:100%;font:bold clamp(12px,3.1vw,25px) Georgia,serif;color:#49301d9e;letter-spacing:.04em;z-index:0;pointer-events:none}
++.table-shell .seat-name[data-seat-reaction]{cursor:pointer;touch-action:manipulation}
++.table-shell .seat-name[data-seat-reaction]:focus-visible{outline:3px solid #ffe699;outline-offset:3px}
++.seat-profile-dialog{text-align:center}
++.profile-photo-button{justify-self:center;border:1px solid #d2ae73;background:#2a201a;border-radius:50%;padding:4px;touch-action:manipulation}
++.profile-photo-button .player-avatar{width:104px;height:104px;object-fit:cover;font-size:45px}
++.profile-photo-button.zoomed{border-radius:12px;width:min(100%,330px)}
++.profile-photo-button.zoomed .player-avatar{width:100%;height:auto;aspect-ratio:1;max-height:60dvh;border-radius:8px;font-size:80px;object-fit:contain}
++.profile-details{display:grid;gap:4px;text-align:left;background:#1f1915;border-radius:10px;padding:10px}
++.profile-details p{margin:0}
++.invite-open{display:grid;gap:4px;width:100%;text-align:left;color:inherit;background:#463322;border:1px solid #c99a55;border-radius:8px;padding:10px;cursor:pointer}
++#toast[role=button]{cursor:pointer;text-decoration:underline;text-underline-offset:3px}
++.salon-footer{margin-top:30px;display:grid;gap:16px;text-align:center;color:var(--muted);padding-bottom:env(safe-area-inset-bottom)}
++.trump-choice-panel{background:#392c16;border:2px solid #edc96d;border-radius:12px;padding:9px;box-shadow:0 0 15px #e6c66a42;text-align:center}
++.trump-choice-panel .gold-trump-prompt{display:block;color:#ffe39a;font-size:clamp(19px,5vw,28px);font-weight:900;letter-spacing:.05em;margin:0 0 7px}
++.trump-choice-buttons{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
++.trump-choice-buttons button{font-size:clamp(19px,4.6vw,28px);font-weight:900;min-height:54px;background:#f6ebd1;color:#172b25;padding:5px;border-color:#d8bb78}
++.trump-choice-buttons button[data-trump="1"],.trump-choice-buttons button[data-trump="2"]{color:#a91d2e}
++@media(orientation:landscape){.trump-choice-buttons{grid-template-columns:repeat(4,minmax(0,1fr))}}
++.batak-won-pile{position:relative;min-width:28px}
++.batak-pile-count{position:absolute;z-index:2;left:50%;top:50%;transform:translate(-50%,-50%);font-size:11px;white-space:nowrap;color:#fff9e7;background:#191610c9;border-radius:4px;padding:2px 4px;pointer-events:none}
++body.gaming .table-shell[data-game] .card-table-board .batak-hand-grid.suits-1{grid-template-columns:minmax(0,1fr)!important;grid-template-rows:minmax(0,1fr)!important}
++body.gaming .table-shell[data-game] .card-table-board .batak-hand-grid.suits-2{grid-template-columns:repeat(2,minmax(0,1fr))!important;grid-template-rows:auto!important}
++body.gaming .table-shell[data-game] .card-table-board .batak-hand-grid.suits-3{grid-template-columns:repeat(3,minmax(0,1fr))!important;grid-template-rows:auto!important}
++body.gaming .table-shell[data-game] .card-table-board .batak-hand-grid.suits-1 .card-suit-group{grid-column:1/-1!important;grid-row:1!important;width:100%;max-width:none;min-height:0}
++body.gaming .table-shell[data-game] .card-table-board .batak-hand-grid.suits-2:is(.batak-has-focus,.ho-has-focus){grid-template-columns:minmax(0,1fr)!important}
++body.gaming .table-shell[data-game] .card-table-board .batak-hand-grid.suits-3:is(.batak-has-focus,.ho-has-focus){grid-template-columns:repeat(2,minmax(0,1fr))!important}
++body.gaming .table-shell[data-game] .card-table-board .batak-hand-grid.suits-1 .playing-card{width:clamp(55px,17vw,112px);height:clamp(76px,24vw,155px);max-height:100%}
++@media(orientation:landscape) and (max-height:580px){body.gaming .table-shell[data-game] .card-table-board .batak-hand-grid.suits-1 .playing-card{width:clamp(38px,13dvh,90px);height:clamp(52px,18dvh,125px)}}
++body.gaming .table-shell[data-game] .card-table-board .batak-hand-grid .card-suit-group{min-width:0}
++.batak-drag-ghost{opacity:1!important;filter:none!important;visibility:visible!important}
++body.gaming .table-shell[data-game] .table-own-edge{border-top:0;padding-top:0;min-height:32px;order:-1}
++body.gaming .table-shell[data-game] .table-own-edge .compact-turn-label{font-size:clamp(13px,3.6vw,18px);color:#ffdf70;font-weight:900}
++body.gaming .table-shell[data-game] .rack-frame .rack-toolbar .rack-total{font-size:clamp(15px,3.8vw,21px);font-weight:900;color:#ffe6a1}
++body.gaming .table-shell[data-game] .okey-opening-actions{display:flex;gap:4px;justify-content:center;margin:2px 0}
++body.gaming .table-shell[data-game] .okey-opening-actions button{min-height:32px;padding:4px 8px;flex:1;max-width:150px;gap:1px}
++body.gaming .table-shell[data-game] .okey-opening-actions button strong{font-size:12px}
++body.gaming .table-shell[data-game] .okey-opening-actions button small{font-size:11px}
++.stock-number{display:grid;place-items:center;height:100%;font-weight:900;color:#362617;text-shadow:0 1px #fff4d4;font-size:clamp(16px,4vw,23px)}
++body.gaming .table-shell[data-game="tavla"] .tavla-score{display:none}
++body.gaming .table-shell[data-game="batak"][data-phase="done"] .felt-content{min-height:70px}
++body.gaming .table-shell[data-game="batak"][data-phase="done"] .game-actions{margin:3px 0}
++.table-invite-notice{position:fixed;top:max(12px,env(safe-area-inset-top));right:12px;z-index:80;width:min(350px,calc(100vw - 24px));display:grid;gap:8px;padding:12px;border:1px solid #c99a55;border-radius:12px;background:#302419;color:#fff3d9;box-shadow:0 8px 28px #0008}
++.table-invite-notice[hidden]{display:none}
++.table-invite-notice .row{flex-wrap:wrap}
++.table-invite-notice button{min-height:44px}
++.table-invite-notice .row>button{min-width:90px}
++.table-friend-choice{width:100%;display:flex;align-items:center;justify-content:space-between;gap:8px;text-align:left}
++.table-friend-choice span:first-child{min-width:0;overflow-wrap:anywhere}
++.table-friend-choice small{display:block;color:#e6cdac}
++.table-start-controls{display:grid;gap:8px;width:100%}
++.table-start-controls .robot-fill-choice{margin:0}
++body.salon-active{display:flex;flex-direction:column;min-height:100dvh}
++body.salon-active main#app{flex:1;padding-bottom:20px}
++body.salon-active footer.android-download{margin-top:auto;padding-top:30px;flex-shrink:0;width:100%;margin-inline:auto}
++.table-shell[data-game="tavla"] .tavla-checker.espresso{background:radial-gradient(circle at 34% 27%,#777e83 0%,#333c40 35%,#10181c 58%,#4f5c65 65%,#151c21 88%);border:2px solid #e1d4b7;box-shadow:0 2px 1px #050708,inset 0 0 0 2px #0a1013,inset 0 0 0 3px #737d80}
++.table-shell[data-game="tavla"] .tavla-checker.espresso b{color:#fff;text-shadow:0 1px 2px #000}
++.table-shell[data-game="tavla"] .tavla-actions button{min-height:44px;font-weight:800;font-size:clamp(14px,3.6vw,17px)}
++body.gaming .rack-drag-ghost,body.gaming .pile-drag-ghost,body.gaming .batak-drag-ghost,body.gaming .tavla-drag-ghost{transition:none!important;animation:none!important;will-change:transform,left,top;pointer-events:none}
