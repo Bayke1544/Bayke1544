@@ -633,3 +633,22 @@ test('shared table music is authoritative, visible to both players and isolated 
  const file=await api('table-music-play',{...host,trackId:uploadId,title:'Spoof'},200,true);
  assert.equal(file.room.tableMusic.kind,'upload');assert.equal(file.room.tableMusic.trackId,uploadId);assert.equal(file.room.tableMusic.title,'Özgün test sesi');
 });
+test('table invites reserve the exact open player seat on accept, reject other recipients and never silently seat spectators',async()=>{
+ sqlite.exec('DELETE FROM rooms');
+ const host=await api('create',{name:'Host',type:'tavla'},200,true);
+ const friend=await grant('Friend'),extra=await grant('Other');
+ const aa={room:host.room.id,token:host.token};
+ for(const x of [friend,extra])await api('social-send',{...aa,to:'guest:'+x.grant.id,kind:'table',game:'batak'},200,true);
+ const incoming=async x=>(await api('social-list',{accessPass:x.pass})).invites.find(i=>i.kind==='table'&&i.room_id===host.room.id&&i.status==='pending');
+ const inv=await incoming(friend),other=await incoming(extra);assert.equal(inv.game,'tavla');
+ await api('social-answer',{accessPass:extra.pass,invite:inv.id,answer:'accepted'},400);
+ const accepted=await api('social-answer',{accessPass:friend.pass,invite:inv.id,answer:'accepted'});
+ assert.equal(accepted.roomId,host.room.id);assert.equal(accepted.joined.room.id,host.room.id);assert.equal(accepted.joined.room.seat,1);
+ assert.ok(accepted.joined.token);assert.equal((await api('state',{...aa},200,true)).room.seats[1].name,accepted.joined.room.memberName);
+ await api('social-answer',{accessPass:extra.pass,invite:other.id,answer:'accepted'},409);
+ assert.ok(await incoming(extra));
+ await api('start',{...aa,autoBots:false},200,true);
+ await api('leave',{accessPass:friend.pass,room:host.room.id,token:accepted.joined.token});
+ const replacement=await api('social-answer',{accessPass:extra.pass,invite:other.id,answer:'accepted'});
+ assert.equal(replacement.joined.room.seat,1);
+});

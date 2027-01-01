@@ -182,9 +182,8 @@ async function socialAction(db,identity,a,act){
   let eligible=to.startsWith('guest:')?await db.prepare("SELECT id FROM access_grants WHERE id=? AND member_state='active' AND revoked_at IS NULL AND expires>?").bind(to.slice(6),t).first():to.startsWith('owner:')?await db.prepare('SELECT principal FROM club_presence WHERE principal=?').bind(to).first():null;
   check(eligible,'Üye bulunamadı.');let p=await db.prepare('SELECT dnd FROM club_presence WHERE principal=?').bind(to).first();check(!p?.dnd,'Bu üye rahatsız edilmek istemiyor.');
   const sent=await db.prepare('SELECT COUNT(*) AS n FROM club_invites WHERE sender=? AND created>?').bind(me,t-60000).first();check(sent.n<10,'Bir dakika içinde çok fazla davet gönderdin.');
-  const roomId=String(a.room||'');let dest=null;
-  if(kind==='table'){const row=await db.prepare('SELECT state FROM rooms WHERE id=?').bind(roomId).first();check(row,'Masa bulunamadı.');const r=JSON.parse(row.state);check(!r.allowed&&r.type!=='chat'&&r.members.some(m=>m.principal===me&&active(m)),'Bu masaya davet gönderemezsin.');dest=r.id;}
-  const game=['batak','okey','hoskin','classic','tavla'].includes(a.game)?a.game:null;
+  const roomId=String(a.room||'');let dest=null,game=['batak','okey','hoskin','classic','tavla'].includes(a.game)?a.game:null;
+  if(kind==='table'){const row=await db.prepare('SELECT state FROM rooms WHERE id=?').bind(roomId).first();check(row,'Masa bulunamadı.');const r=JSON.parse(row.state);check(!r.allowed&&r.type!=='chat'&&r.members.some(m=>m.principal===me&&active(m)),'Bu masaya davet gönderemezsin.');dest=r.id;game=r.type;}
   const ins=await db.prepare("INSERT INTO club_invites (id,sender,recipient,label,kind,game,room_id,created,updated) SELECT ?,?,?,?,?,?,?,?,? WHERE NOT EXISTS (SELECT 1 FROM club_invites WHERE sender=? AND recipient=? AND kind=? AND created>?)").bind(random(12),me,to,label,kind,game,dest,t,t,me,to,kind,t-30000).run();
   check(ins.meta.changes===1,'Aynı kişiye biraz önce davet gönderdin.');return {ok:true};
  }
@@ -196,6 +195,25 @@ async function socialAction(db,identity,a,act){
    dest=PRIVATE_PREFIX+invitation.id.slice(0,18);
    const r={id:dest,name:'Özel Muhabbet',type:'chat',allowed:[invitation.sender,me],created:t,rules:null,owner:null,members:[],seats:[null,null,null,null],scores:[0,0,0,0],chat:[],game:null,signals:[],revision:0};
    await db.prepare('INSERT OR IGNORE INTO rooms (id,revision,state,updated) VALUES (?,0,?,0)').bind(dest,JSON.stringify(r)).run();
+  }
+  if(a.answer==='accepted'&&invitation.kind==='table'){
+   const claim=await db.prepare("UPDATE club_invites SET status='accepted',updated=? WHERE id=? AND recipient=? AND status='pending'").bind(t,invitation.id,me).run();
+   check(claim.meta.changes===1,'Davet zaten yanıtlandı.');
+   try{const joined=await mutate(db,dest,async r=>{
+    check(!r.allowed&&r.type!=='chat'&&r.members.some(m=>m.principal===invitation.sender&&active(m)),'Davet eden artık masada değil.');
+    let m=r.members.find(x=>x.principal===me&&!x.left&&(x.seat!==null||active(x)));
+    const seat=r.seats.findIndex((_,i)=>vacant(r,i));
+    if(m?.seat!==null&&m?.seat!==undefined&&r.seats[m.seat]===m.id){m.seen=now();}
+    else{
+     if(seat<0)fail('Masa dolu. Boş oyuncu koltuğu yok.',409);
+     if(m){m.seat=null;takeSeat(r,m,seat);m.seen=now();}
+     else m=joinRoom(r,label,'player',me);
+    }
+    manage(r);await loadAvatars(db,r);await loadGP(db,r);
+    return {value:rr=>({token:m.token,room:view(rr,m)})};
+   });
+   return {ok:true,roomId:dest,joined};
+   }catch(e){await db.prepare("UPDATE club_invites SET status='pending',updated=? WHERE id=? AND recipient=? AND status='accepted' AND updated=?").bind(t,invitation.id,me,t).run();throw e;}
   }
   const v=await db.prepare("UPDATE club_invites SET status=?,room_id=?,updated=? WHERE id=? AND recipient=? AND status='pending'").bind(a.answer,dest,t,invitation.id,me).run();check(v.meta.changes===1,'Davet zaten yanıtlandı.');return {ok:true,roomId:a.answer==='accepted'?dest:null};
  }

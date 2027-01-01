@@ -197,14 +197,7 @@ function applySceneMotion(next,tab){
  if(['hoskin','batak'].includes(g.type))events.filter(e=>e.kind==='bid'&&!e.pass).forEach((e,i)=>sceneHoBid(e,g,i*220));
  if(g.type==='tavla'){
   if(events.some(e=>e.kind==='roll'))sceneRollDice();
-  if(old&&['move','quick','undo'].includes(event.kind)){
-   const changes=changedCheckerPoints(old,g,event.seat);
-   const source=changes.from[0]===-1?sceneVisible('.tavla-bar-pile.bg-source')||sceneSeat(event.seat):sceneVisible('[data-bg-point="'+changes.from[0]+'"]');
-   for(const n of changes.to){
-    const target=n===24?sceneVisible(event.seat===next.seat?'.my-trough .tavla-checker:last-child':'.opponent-trough .tavla-checker:last-child'):sceneVisible('[data-bg-point="'+n+'"] .tavla-checker:last-child');
-    sceneFly(target,source||sceneSeat(event.seat),390);
-   }
-  }
+  // Server-confirmed checker positions render immediately (including undo and bearing off).
  }else if(['okey','classic'].includes(g.type)){
   for(const e of events.filter(x=>x.kind==='discard'||x.kind==='finish'||x.kind==='return')){
    sceneFly(sceneVisible('[data-discard-seat="'+e.seat+'"] .pile-face'),sceneSeat(e.seat),320);

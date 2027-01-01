@@ -2390,3 +2390,10 @@ body.chat-room-active .voicepanel {flex-wrap:wrap}
 body.chat-room-active .chat-members {grid-template-columns:repeat(auto-fit,minmax(min(100%,200px),1fr))}
 body.chat-room-active .chat-member .grow {min-width:0;overflow-wrap:anywhere}
 body.chat-room-active #chatExit {min-height:48px}
+
+/* A table invitation is visible without interrupting a running game. */
+.table-invite-notice{position:fixed;top:max(12px,env(safe-area-inset-top));right:12px;z-index:80;width:min(350px,calc(100vw - 24px));display:grid;gap:8px;padding:12px;border:1px solid #c99a55;border-radius:12px;background:#302419;color:#fff3d9;box-shadow:0 8px 28px #0008}
+.table-invite-notice[hidden]{display:none}
+.table-invite-notice button{min-height:44px}
+.table-invite-notice small{color:#efd4a8}
+.tavla-checker{transition:none!important;animation:none!important}
